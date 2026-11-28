@@ -121,6 +121,11 @@ a JSON file. The separate native target-approval gate is **not yet wired**
 through this Python path: when it is enabled, the tool fails closed and directs
 the worker to ARTEX's existing gated browser MCP instead.
 
+When using the managed runner's encrypted session vault, the plan's
+\`session_vault.directory\` must be \`browser-vault\` (a relative directory
+inside this intent). Absolute and parent-directory paths are refused; the
+session key is derived for this task only.
+
 Place a \`browser-plan.json\` in the current intent directory
 \`data/tasks/<task-id>/i<intent-id>/\`. It must contain exact
 \`allowed_origins\`, test-account role selectors, a modest request budget,
