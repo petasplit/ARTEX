@@ -85,10 +85,36 @@ def validate_plan(plan: dict) -> dict:
                 raise ValueError(f"role {ident} missing {key}")
         if canonical(role["login_url"], base, verified) is None:
             raise ValueError("login URL out of scope")
-        for key in ("username_selector", "password_selector", "submit_selector", "username_env", "password_env"):
-            if not isinstance(role.get(key), str) or not role[key]:
-                raise ValueError(f"role {ident} missing {key}")
-        for secret in ("username_env", "password_env", "otp_env"):
+        sso = role.get("sso")
+        if sso is not None:
+            if not isinstance(sso, dict) or sso.get("operator_approved") is not True:
+                raise ValueError("SSO popup flow requires explicit operator approval")
+            for key in ("trigger_selector", "username_selector", "password_selector",
+                        "submit_selector", "username_env", "password_env"):
+                if not isinstance(sso.get(key), str) or not sso[key]:
+                    raise ValueError(f"role {ident} SSO missing {key}")
+            idp_list = sso.get("allowed_idp_origins")
+            if not isinstance(idp_list, list) or not 1 <= len(idp_list) <= 4:
+                raise ValueError("SSO needs 1-4 explicit IdP origins")
+            for value in idp_list:
+                if not isinstance(value, str):
+                    raise ValueError("IdP origin must be a string")
+                u = urlsplit(value)
+                if (u.scheme not in ("https", "http") or not u.hostname or
+                    u.path not in ("", "/") or u.query or u.fragment or
+                    u.username is not None or u.password is not None):
+                    raise ValueError("invalid IdP origin")
+                if canonical("/", value, {value.rstrip("/").lower()}) is None:
+                    raise ValueError("invalid IdP origin")
+            for secret in ("username_env", "password_env", "otp_env", "otp_file_env"):
+                if secret in sso and not str(sso[secret]).startswith("ARTEX_TEST_"):
+                    raise ValueError("SSO test credentials must use ARTEX_TEST_*")
+        else:
+            for key in ("username_selector", "password_selector", "submit_selector",
+                        "username_env", "password_env"):
+                if not isinstance(role.get(key), str) or not role[key]:
+                    raise ValueError(f"role {ident} missing {key}")
+        for secret in ("username_env", "password_env", "otp_env", "otp_file_env"):
             if secret in role and not str(role[secret]).startswith("ARTEX_TEST_"):
                 raise ValueError("test credentials must be named via ARTEX_TEST_* environment variables")
     page_limit = plan.get("max_pages_per_role", 20)
@@ -109,7 +135,24 @@ def validate_plan(plan: dict) -> dict:
     for path in [*seed_paths, *protected_paths]:
         if not isinstance(path, str) or canonical(path, base, verified) is None:
             raise ValueError("out-of-scope route")
+    idp_origins = set()
+    for role in roles:
+        sso = role.get("sso")
+        if isinstance(sso, dict):
+            idp_origins.update(v.rstrip("/").lower() for v in sso["allowed_idp_origins"])
+    vault = plan.get("session_vault", {})
+    if not isinstance(vault, dict):
+        raise ValueError("session_vault must be a configuration object")
+    if vault.get("enabled"):
+        if vault.get("operator_approved") is not True:
+            raise ValueError("session restoration requires operator approval")
+        directory = vault.get("directory")
+        if not isinstance(directory, str) or not directory.strip() or len(directory) > 1024:
+            raise ValueError("vault directory required")
+        if vault.get("ttl_seconds", 3600) not in range(60, 86401):
+            raise ValueError("session vault ttl must be 60-86400 seconds")
     return {"base": canonical(base, base, verified), "origins": verified,
+            "idp_origins": idp_origins, "session_vault": vault,
             "roles": roles, "seed_paths": seed_paths, "protected_paths": protected_paths,
             "max_pages_per_role": page_limit, "max_requests": requests,
             "min_delay_ms": delay}
@@ -120,6 +163,7 @@ class RouteLedger:
     base: str
     origins: set[str]
     expected_roles: list[str]
+    idp_origins: set[str] = field(default_factory=set)
     declared_protected: set[str] = field(default_factory=set)
     routes: dict = field(default_factory=dict)
     sessions: dict = field(default_factory=dict)
@@ -141,7 +185,7 @@ class RouteLedger:
         return url
 
     def request(self, url: str) -> bool:
-        allowed = canonical(url, self.base, self.origins) is not None
+        allowed = canonical(url, self.base, self.origins | self.idp_origins) is not None
         if not allowed or self.requests >= self.max_requests:
             self.denied_requests += 1
             return False
@@ -200,6 +244,7 @@ class RouteLedger:
 
 def new_ledger(settings: dict) -> RouteLedger:
     ledger = RouteLedger(base=settings["base"], origins=settings["origins"],
+                         idp_origins=settings.get("idp_origins", set()),
                          expected_roles=[r["id"] for r in settings["roles"]],
                          max_requests=settings["max_requests"])
     for url in settings["protected_paths"]:
