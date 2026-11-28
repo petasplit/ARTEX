@@ -33,7 +33,7 @@ jobs:
           if [ -n "$files" ]; then
             echo "gofmt required for:"
             echo "$files"
-            while IFS= read -r f; do gofmt -d "$f"; done <<< "$files"
+            while IFS= read -r f; do gofmt -d "$f" || true; done <<< "$files"
             exit 1
           fi
       - name: Install vault test dependency
