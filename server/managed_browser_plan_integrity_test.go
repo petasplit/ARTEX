@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestApprovedManagedBrowserPlanDigestBindsAllFields(t *testing.T) {
+func TestManagedBrowserApprovedPlanDigestBindsAllFields(t *testing.T) {
 	// The operator must approve the exact bytes, including selectors, signup
 	// flags, test roles, request caps and all other browser-plan settings.
 	original := []byte(`{"allowed_origins":["https://lab.example.test"],"roles":[{"id":"member","signup":{"enabled":false}}],"operator_approved_managed_browser":true}`)
@@ -28,7 +28,7 @@ func TestApprovedManagedBrowserPlanDigestBindsAllFields(t *testing.T) {
 	}
 }
 
-func TestApprovedManagedBrowserPlanDigestRejectsMissingMalformedAndTooLarge(t *testing.T) {
+func TestManagedBrowserApprovedPlanDigestRejectsMissingMalformedAndTooLarge(t *testing.T) {
 	plan := []byte(`{"operator_approved_managed_browser":true}`)
 	sum := sha256.Sum256(plan)
 	safe := hex.EncodeToString(sum[:])
