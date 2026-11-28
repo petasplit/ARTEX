@@ -11,8 +11,8 @@ sys.modules[spec.name] = h
 spec.loader.exec_module(h)
 
 class ToolHarnessTests(unittest.TestCase):
-    def test_catalog_has_16_adapters(self):
-        self.assertEqual(len(h.TOOLS), 16)
+    def test_catalog_has_23_adapters(self):
+        self.assertEqual(len(h.TOOLS), 23)
 
     def test_dry_run_is_default(self):
         with tempfile.TemporaryDirectory() as d:
