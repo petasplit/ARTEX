@@ -15,18 +15,18 @@ import (
 )
 
 type browserCoverageIntent struct {
-	IntentID           int64  `json:"intent_id"`
-	Stage              string `json:"stage"`
-	State              string `json:"state"`
-	Requests           int    `json:"requests"`
-	RoutesDiscovered   int    `json:"routes_discovered"`
-	RoutesVisited      int    `json:"routes_visited"`
-	APIEndpointsObserved int `json:"api_endpoints_observed"`
-	ExpectedRoles      int    `json:"expected_roles"`
-	AuthenticatedRoles int    `json:"authenticated_roles"`
-	OutstandingGaps    int    `json:"outstanding_gaps"`
-	CoverageComplete   bool   `json:"coverage_complete"`
-	Fresh              bool   `json:"fresh"`
+	IntentID             int64  `json:"intent_id"`
+	Stage                string `json:"stage"`
+	State                string `json:"state"`
+	Requests             int    `json:"requests"`
+	RoutesDiscovered     int    `json:"routes_discovered"`
+	RoutesVisited        int    `json:"routes_visited"`
+	APIEndpointsObserved int    `json:"api_endpoints_observed"`
+	ExpectedRoles        int    `json:"expected_roles"`
+	AuthenticatedRoles   int    `json:"authenticated_roles"`
+	OutstandingGaps      int    `json:"outstanding_gaps"`
+	CoverageComplete     bool   `json:"coverage_complete"`
+	Fresh                bool   `json:"fresh"`
 }
 
 type browserCoverageResponse struct {
