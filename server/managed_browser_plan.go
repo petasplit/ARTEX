@@ -191,10 +191,10 @@ func (s *Server) toolRunManagedBrowserPlan() actool.CoreTool {
 				return actool.Errorf("operator authorization for this task is required"), nil
 			}
 			task, ok := s.m.Task(strconv.FormatInt(ri.TaskID, 10))
-			if !ok || task == nil || s.browser == nil {
-				return actool.Errorf("managed shared browser or task unavailable"), nil
+			if !ok || task == nil {
+				return actool.Errorf("managed browser task unavailable"), nil
 			}
-			if task.targetGate.Load() {
+			if cmdArgs.Mode == "run" && task.targetGate.Load() {
 				return actool.Errorf("native target approval gate is enabled; this browser runner cannot bypass target pins"), nil
 			}
 			dir := filepath.Join(s.m.dir, "tasks", strconv.FormatInt(ri.TaskID, 10),
@@ -226,7 +226,32 @@ func (s *Server) toolRunManagedBrowserPlan() actool.CoreTool {
 			}
 			python, prefix := managedBrowserPython()
 			if python == "" {
-				return actool.Errorf("Python with Playwright is required"), nil
+				return actool.Errorf("Python is required for browser plan validation or execution"), nil
+			}
+			if cmdArgs.Mode == "validate" {
+				// Validation is purely local: do not start Chromium, issue a
+				// CDP token, acquire the shared-browser lease or consume a
+				// browser-call reservation merely to parse a plan.
+				environment, err := managedBrowserEnv(plan, "", ri.TaskID)
+				if err != nil {
+					return actool.Errorf("managed browser credential policy invalid"), nil
+				}
+				validationCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+				defer cancel()
+				argv := append(append([]string{}, prefix...), script,
+					"--plan", planPath, "--out", filepath.Join(dir, "assessment-input.json"),
+					"--validate-only")
+				command := exec.CommandContext(validationCtx, python, argv...)
+				command.Dir = dir
+				command.Env = environment
+				applyExecCredential(command, s.execPriv)
+				if command.Run() != nil {
+					return actool.Errorf("managed browser plan validation failed"), nil
+				}
+				return actool.Text("Managed browser plan validated offline without launching Chromium"), nil
+			}
+			if s.browser == nil {
+				return actool.Errorf("ARTEX shared browser unavailable"), nil
 			}
 			var proxy, ca string
 			foundMCP := false
@@ -274,9 +299,6 @@ func (s *Server) toolRunManagedBrowserPlan() actool.CoreTool {
 			}
 			argv := append(append([]string{}, prefix...), script,
 				"--plan", planPath, "--out", filepath.Join(dir, "assessment-input.json"), "--managed")
-			if cmdArgs.Mode == "validate" {
-				argv = append(argv, "--validate-only")
-			}
 			command := exec.CommandContext(runCtx, python, argv...)
 			command.Dir = dir
 			command.Env = environment
@@ -285,9 +307,6 @@ func (s *Server) toolRunManagedBrowserPlan() actool.CoreTool {
 			// details or the ephemeral CDP bearer token.
 			if command.Run() != nil {
 				return actool.Errorf("managed browser failed or needs an operator; inspect private browser progress"), nil
-			}
-			if cmdArgs.Mode == "validate" {
-				return actool.Text("Managed browser plan validated without navigating"), nil
 			}
 			report := readBrowserCoverage(s.m.dir, strconv.FormatInt(ri.TaskID, 10))
 			for _, item := range report.Intents {
