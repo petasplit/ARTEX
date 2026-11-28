@@ -13,7 +13,7 @@ spec.loader.exec_module(r)
 class ReviewerTests(unittest.TestCase):
     def test_all_roles_runnable(self):
         result = r.review({})
-        self.assertEqual(len(result["roles_executed"]), 12)
+        self.assertEqual(len(result["roles_executed"]), 16)
         self.assertEqual(result["secure_verdict"], None)
         self.assertEqual(result["status"], "review_needed")
 
