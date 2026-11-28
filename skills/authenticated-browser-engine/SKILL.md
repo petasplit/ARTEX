@@ -60,6 +60,16 @@ python skills/authenticated-browser-engine/scripts/crawl.py \
   --plan browser-plan.json --out unused.json --validate-only
 \`\`\`
 
+Authenticated Playwright contexts now also passively collect bounded XHR/fetch
+endpoint metadata after a role has passed its authenticated-selector check.
+The private `assessment-input.json` includes an `api_endpoints` inventory
+with HTTP method, canonical in-scope URL **without query/fragment**, observed
+role IDs and a capped observation count. No requests are replayed or generated
+by this feature, and no headers, cookies, bodies, response payloads or token
+parameters are stored. Discovery is not authorization proof: unobserved roles
+are not assumed able to access the endpoint. At most 160 unique method/URL
+entries are retained per run.
+
 The output is compatible with ARTEX's existing opt-in offline-specialist bridge (\`ARTEX_SPECIALIST_REVIEW=1\`). It contains route/role visit evidence, session blockers, a shared browser request count, no raw cookies, no passwords, no HTML response bodies, and no claim that a route is secure. The coordinator can use it to prioritize missing authenticated coverage.
 
 Current limitations: session restoration is optional and requires an operator-managed encryption key; the popup SSO flow is limited to declared test IdP form selectors, not general enterprise IdP automation. The browser request budget is local to this runner, not a universal quota over ARTEX's other network tools. CAPTCHA and hardware MFA are never bypassed.
