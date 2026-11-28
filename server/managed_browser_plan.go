@@ -208,12 +208,20 @@ func (s *Server) toolRunManagedBrowserPlan() actool.CoreTool {
 			if s.browser.AgentGate(runCtx, holder, label, "browser_navigate") != "" {
 				return actool.Errorf("shared browser requires operator handoff or is busy"), nil
 			}
+			defer s.browser.AgentDone(holder)
+			// Charge the same task ledger used by native Playwright MCP tools;
+			// a single plan call counts as one tool invocation, while the
+			// Python runner separately limits the HTTP requests it initiates.
+			allowed, budgetErr := sharedNativeBrowserTracker(s.m.dir).reserve(
+				ri.TaskID, ri.IntentID, "run_managed_browser_plan")
+			if budgetErr != nil || !allowed {
+				return actool.Errorf(nativeBrowserQuotaRefusal()), nil
+			}
 			endpoint, revoke, e := s.browser.IssueMCPEndpoint(holder)
 			if e != nil {
 				return actool.Errorf("managed browser CDP connection unavailable"), nil
 			}
 			defer revoke()
-			defer s.browser.AgentDone(holder)
 			environment, e := managedBrowserEnv(plan, endpoint)
 			if e != nil {
 				return actool.Errorf("managed browser credential policy invalid"), nil
