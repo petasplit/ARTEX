@@ -76,13 +76,13 @@ func TestReadBrowserCoverageRequiresDistinctRolesAndVisits(t *testing.T) {
 		"schema": 1, "runner": "artex-playwright-python-v1",
 		"generated_at_unix": time.Now().Unix(),
 		"coverage_complete": true,
-		"roles_expected": []string{"member", "admin"},
+		"roles_expected":    []string{"member", "admin"},
 		"sessions": []map[string]any{
 			{"role": "member", "state": "authenticated"},
 			{"role": "member", "state": "authenticated"},
 		},
 		"routes": []map[string]any{{
-			"url": "https://lab.example.test/settings",
+			"url":           "https://lab.example.test/settings",
 			"requires_auth": true,
 			"role_visits": map[string]any{
 				"member": map[string]any{"authenticated": true},
@@ -107,7 +107,7 @@ func TestReadBrowserCoverageRequiresDistinctRolesAndVisits(t *testing.T) {
 	}
 	assessment["routes"].([]map[string]any)[0]["role_visits"] = map[string]any{
 		"member": map[string]any{"authenticated": true},
-		"admin": map[string]any{"authenticated": true},
+		"admin":  map[string]any{"authenticated": true},
 	}
 	body, _ = json.Marshal(assessment)
 	if err := os.WriteFile(filepath.Join(dir, "assessment-input.json"), body, 0o600); err != nil {
