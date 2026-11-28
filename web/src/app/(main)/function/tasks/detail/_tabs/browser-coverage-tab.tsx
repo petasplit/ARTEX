@@ -11,6 +11,7 @@ import { api } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/polling";
 
 type Summary = Awaited<ReturnType<typeof api.taskBrowserCoverage>>;
+type SharedState = Awaited<ReturnType<typeof api.browserStatus>>;
 
 const STAGES: Record<string, string> = {
   run_started: "Initializing browser",
@@ -26,6 +27,7 @@ const STAGES: Record<string, string> = {
 
 export function BrowserCoverageTab({ taskId }: { taskId: string }) {
   const [snapshot, setSnapshot] = React.useState<Summary | null>(null);
+  const [sharedBrowser, setSharedBrowser] = React.useState<SharedState | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(true);
 
@@ -45,8 +47,19 @@ export function BrowserCoverageTab({ taskId }: { taskId: string }) {
           if (alive) setLoading(false);
         });
     };
+    const refreshSharedBrowser = () => {
+      void api.browserStatus().then((result) => {
+        if (alive) setSharedBrowser(result);
+      }).catch(() => {
+        if (alive) setSharedBrowser(null);
+      });
+    };
     refresh();
-    const stop = setVisibleInterval(refresh, 5000);
+    refreshSharedBrowser();
+    const stop = setVisibleInterval(() => {
+      refresh();
+      refreshSharedBrowser();
+    }, 5000);
     return () => {
       alive = false;
       stop();
@@ -78,6 +91,36 @@ export function BrowserCoverageTab({ taskId }: { taskId: string }) {
           </Button>
         </div>
       </div>
+
+      {sharedBrowser?.enabled && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-sm">ARTEX shared browser — live status</CardTitle>
+            <CardDescription>
+              Server-managed Chromium with task-specific profile isolation and operator takeover. This status is advisory;
+              it does not grant browser access or establish authenticated route coverage.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+            <span>Browser: <strong>{sharedBrowser.running ? "Running" : "Not running"}</strong></span>
+            <span>Control: <strong>{sharedBrowser.operator ? "Human operator" : sharedBrowser.agent ? "Agent lease" : "Idle"}</strong></span>
+            <span>Profile: <strong>{sharedBrowser.profile_scope === `task-${taskId}` ? "This task" : "Another task/session or no profile"}</strong></span>
+            {sharedBrowser.captcha && (
+              <p className="w-full text-xs text-amber-700 dark:text-amber-400">
+                Human verification detected. Use the ARTEX shared-browser page to complete it manually,
+                then hand control back to the agent.
+              </p>
+            )}
+            {snapshot?.native_browser && snapshot.native_browser.limit > 0 &&
+              snapshot.native_browser.calls >= snapshot.native_browser.limit && (
+              <p className="w-full text-xs text-amber-700 dark:text-amber-400">
+                The native browser tool-call limit has been reached. Further browser MCP calls are refused
+                until an operator reviews the budget policy.
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {error && (
         <p className="rounded-md border border-destructive/50 p-3 text-sm text-destructive" role="alert">
