@@ -118,6 +118,29 @@ func TestReadBrowserCoverageRequiresDistinctRolesAndVisits(t *testing.T) {
 	}
 }
 
+func TestReadBrowserCoverageNativeMCPSeparateFromHTTP(t *testing.T) {
+	t.Setenv("ARTEX_NATIVE_BROWSER_TOOL_LIMIT", "2")
+	root := t.TempDir()
+	tracker := newNativeBrowserTracker(root)
+	if ok, err := tracker.reserve(99, 11, "mcp__browser__browser_snapshot"); err != nil || !ok {
+		t.Fatalf("native tool accounting: %v", err)
+	}
+	got := readBrowserCoverage(root, "99")
+	if !got.Available || got.NativeBrowser == nil {
+		t.Fatal("native browser activity missing")
+	}
+	if got.NativeBrowser.Calls != 1 || got.NativeBrowser.Limit != 2 {
+		t.Fatalf("unexpected tool-call budget: %+v", got.NativeBrowser)
+	}
+	if got.TotalRequests != 0 || got.CompleteIntents != 0 {
+		t.Fatal("browser MCP calls must not be counted as HTTP requests or complete route visits")
+	}
+	payload, _ := json.Marshal(got)
+	if strings.Contains(string(payload), "mcp__browser__browser_snapshot") {
+		t.Fatal("raw tool names should not leak into task API")
+	}
+}
+
 func TestReadBrowserCoverageNoTaskOrSymlink(t *testing.T) {
 	base := t.TempDir()
 	if got := readBrowserCoverage(base, "../../etc"); got.Available {
