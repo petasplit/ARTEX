@@ -52,7 +52,7 @@ func boundedRegularJSON(path string, limit int64, dest any) bool {
 func browserStageAllowed(stage string) bool {
 	switch stage {
 	case "run_started", "role_started", "session_restored", "login_verified",
-		"role_blocked", "route_visited", "role_completed", "run_finished":
+		"role_blocked", "route_visited", "role_completed", "run_finished", "run_interrupted":
 		return true
 	default:
 		return false
@@ -119,7 +119,7 @@ func readBrowserCoverage(dataDir, taskID string) browserCoverageResponse {
 		if hasProgress && progress.Schema == 1 && len(progress.Events) > 0 &&
 			len(progress.Events) <= 32 {
 			last := progress.Events[len(progress.Events)-1]
-			if browserStageAllowed(last.Stage) && (progress.State == "running" || progress.State == "finished") &&
+			if browserStageAllowed(last.Stage) && (progress.State == "running" || progress.State == "finished" || progress.State == "interrupted") &&
 				last.Requests >= 0 && last.Requests <= 100000 &&
 				last.Discovered >= 0 && last.Discovered <= 100000 &&
 				last.Visited >= 0 && last.Visited <= 100000 {
