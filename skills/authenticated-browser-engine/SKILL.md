@@ -11,7 +11,7 @@ Runs normal sign-in for explicitly configured **test accounts**, then explores c
 **Requirements (installed separately):**
 
 \`\`\`bash
-python -m pip install playwright
+python -m pip install playwright cryptography
 python -m playwright install chromium
 \`\`\`
 
@@ -62,4 +62,40 @@ python skills/authenticated-browser-engine/scripts/crawl.py \
 
 The output is compatible with ARTEX's existing opt-in offline-specialist bridge (\`ARTEX_SPECIALIST_REVIEW=1\`). It contains route/role visit evidence, session blockers, a shared browser request count, no raw cookies, no passwords, no HTML response bodies, and no claim that a route is secure. The coordinator can use it to prioritize missing authenticated coverage.
 
-Current limitations: one browser process per run, no persistent session-state vault, no popup-only SSO, no real-browser integration test in GitHub CI, and no universal quota enforcement over ARTEX's *other* network tools. The browser runner never automatically resolves CAPTCHA or hardware MFA.
+Current limitations: session restoration is optional and requires an operator-managed encryption key; the popup SSO flow is limited to declared test IdP form selectors, not general enterprise IdP automation. The browser request budget is local to this runner, not a universal quota over ARTEX's other network tools. CAPTCHA and hardware MFA are never bypassed.
+
+## Encrypted role-specific browser session restoration
+
+An operator may approve an encrypted snapshot vault. Generate a **random 32-byte key** locally and set it as a base64 value in \`ARTEX_BROWSER_VAULT_KEY\`; keep the key out of the plan, logs, repository, chat and bug bounty report. Session snapshots include browser cookies and local storage, so even encrypted files must be treated as sensitive credentials.
+
+Example additional plan field:
+
+\`\`\`json
+"session_vault": {
+  "enabled": true,
+  "operator_approved": true,
+  "directory": "data/browser-vault",
+  "ttl_seconds": 3600
+}
+\`\`\`
+
+The engine uses AES-256-GCM (the optional \`cryptography\` Python package). The encrypted state is bound to the test role, base URL, and exact allowed origins; invalid keys, corrupted snapshots and unsafe file types fail closed. A restored state is **not** trusted until the browser navigates to a declared protected route and observes the operator-declared authenticated marker. Failed restorations are discarded and a fresh test login is required. Never put the vault directory in a Git repository or send it to an issue tracker.
+
+## Explicitly approved popup SSO
+
+For a *test IdP* that uses a popup, put an \`sso\` object inside a role. Example:
+
+\`\`\`json
+"sso": {
+  "operator_approved": true,
+  "allowed_idp_origins": ["https://idp.lab.example.test"],
+  "trigger_selector": "#start-sso",
+  "username_selector": "#sso-email",
+  "password_selector": "#sso-password",
+  "submit_selector": "#sso-login",
+  "username_env": "ARTEX_TEST_SSO_USER",
+  "password_env": "ARTEX_TEST_SSO_PASSWORD"
+}
+\`\`\`
+
+The IdP origin must be exact; it is allowed only for the operator-approved SSO login flow and never added to the application's tested-route inventory. All browser requests, including IdP requests, count against the **browser-specific** budget. The runner fills only the configured test login fields and verifies the relying-party authenticated marker. Unsupported consent screens, CAPTCHA, hardware passkeys, and unknown providers become blockers rather than bypass opportunities. The local Chromium smoke test includes a synthetic popup IdP and callback.
