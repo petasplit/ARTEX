@@ -30,7 +30,7 @@ func specialistScriptPath() string {
 			dir = "skills"
 		}
 	}
-	return filepath.Join(dir, "specialist-review-suite", "scripts", "reviewers.py")
+	return filepath.Join(dir, "specialist-review-suite", "scripts", "pipeline.py")
 }
 
 func specialistPython() (string, []string) {
@@ -76,13 +76,20 @@ func runSpecialistReview(ctx context.Context, workDir string, taskID, intentID i
 		"--input", metadata, "--out", filepath.Join(dir, "specialist-review.json"))
 	cmd := exec.CommandContext(runCtx, py, args...)
 	cmd.Dir = dir
-	env := make([]string, 0, len(os.Environ())+2)
+	// Offline reviewers need no credentials or cloud tokens. Never forward
+	// arbitrary agent/server environment variables to this subprocess.
+	allow := map[string]bool{
+		"PATH": true, "SYSTEMROOT": true, "WINDIR": true,
+		"HOME": true, "USERPROFILE": true, "APPDATA": true,
+		"LOCALAPPDATA": true, "TEMP": true, "TMP": true,
+		"TMPDIR": true, "LANG": true, "LC_ALL": true,
+	}
+	env := make([]string, 0, len(allow)+2)
 	for _, v := range os.Environ() {
-		key := strings.ToLower(strings.SplitN(v, "=", 2)[0])
-		if key == "http_proxy" || key == "https_proxy" || key == "all_proxy" {
-			continue
+		key, _, ok := strings.Cut(v, "=")
+		if ok && allow[strings.ToUpper(key)] {
+			env = append(env, v)
 		}
-		env = append(env, v)
 	}
 	cmd.Env = append(env, "PYTHONNOUSERSITE=1", "PYTHONDONTWRITEBYTECODE=1")
 	// Never surface raw tool output: local evidence can contain private values.
