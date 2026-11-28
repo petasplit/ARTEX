@@ -42,6 +42,26 @@ class BrowserRunnerTests(unittest.TestCase):
                 if old is None: os.environ.pop("ARTEX_TEST_OTP_FILE",None)
                 else: os.environ["ARTEX_TEST_OTP_FILE"]=old
 
+    def test_checkpoint_does_not_follow_symlink_or_predictable_temp(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            private = root / "private.json"
+            private.write_text("PRIVATE_UNCHANGED", encoding="utf-8")
+            link = root / "checkpoint.json"
+            try:
+                link.symlink_to(private)
+            except OSError:
+                self.skipTest("symlink unavailable")
+            with self.assertRaises(ValueError):
+                save_private_json(link, {"schema": 1})
+            self.assertEqual(private.read_text("utf-8"), "PRIVATE_UNCHANGED")
+            link.unlink()
+            (root / "checkpoint.json.tmp").write_text("stale", encoding="utf-8")
+            save_private_json(link, {"schema": 1})
+            self.assertTrue(link.is_file())
+            self.assertEqual((root / "checkpoint.json.tmp").read_text("utf-8"),
+                             "stale")
+
     def test_private_metadata_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/"assessment-input.json"
