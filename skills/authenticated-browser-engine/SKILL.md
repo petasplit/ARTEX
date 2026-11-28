@@ -115,6 +115,8 @@ ARTEX_SHARED_BROWSER=true
 ARTEX_MANAGED_BROWSER_TASK_IDS=42,43
 ARTEX_MANAGED_BROWSER_ORIGINS_T42=https://app.example.test,https://idp.lab.example.test
 ARTEX_MANAGED_BROWSER_ORIGINS_T43=https://another-lab.example.test
+ARTEX_MANAGED_BROWSER_PLAN_SHA256_T42=<lowercase SHA-256 of task 42 browser-plan.json>
+ARTEX_MANAGED_BROWSER_PLAN_SHA256_T43=<lowercase SHA-256 of task 43 browser-plan.json>
 \`\`\`
 
 Only tasks whose numeric IDs appear in the server's own environment may use the
@@ -131,6 +133,27 @@ SSO IdP origins must be listed. Undeclared origins, wildcards, userinfo,
 ambiguous ports and paths are rejected before the browser lease starts.
 This is a managed-runner guard, not a universal network firewall, and it does
 not replace native DNS/IP target pin approval.
+
+**Mandatory full-plan integrity policy:** The operator must review the precise
+task's `browser-plan.json` and set `ARTEX_MANAGED_BROWSER_PLAN_SHA256_T<task-id>`
+to the **lowercase 64-digit SHA-256 of the complete file contents**, not its
+path, copied text, or merely the allowed origins. This pins role selectors,
+SSO, test account signup choices, navigation settings and request limits.
+The server rejects an altered plan before execution; Python independently
+compares the bytes it reads against the same digest before parsing. Both
+`validate` and `run` modes enforce this approval.
+
+Generate the digest **after** editing the plan, locally:
+
+- Windows PowerShell: `(Get-FileHash -Algorithm SHA256 .\\browser-plan.json).Hash.ToLowerInvariant()`
+- Linux/macOS: `sha256sum browser-plan.json` (use just its first field)
+
+If you change the plan, review it again, generate a new digest, update the
+ARTEX server environment and restart. The digest is not a cryptographic
+signature and does not protect against an actor who can change the ARTEX
+server's own environment or modify the running process; isolate the agent
+executor account from server configuration in production.
+
 
 When using the managed runner's encrypted session vault, the plan's
 \`session_vault.directory\` must be \`browser-vault\` (a relative directory
