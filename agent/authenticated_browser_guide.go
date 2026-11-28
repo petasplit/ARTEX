@@ -1,0 +1,13 @@
+package agent
+
+// Browser execution stays behind ARTEX's existing scoped, reviewed Bash tool.
+// This instruction only tells the worker how to use the opt-in, operator-owned
+// browser plan, and why a route inventory is not a security conclusion.
+func authenticatedBrowserGuide() string {
+	return "\n\n**Authenticated browser coverage (when a test-account plan is provided):**\n" +
+		"- If this intent requires authenticated routes, look for a task-local browser-plan.json. Use the authenticated-browser-engine skill only when an operator-provided plan names exact authorized origins, test roles, and credential environment-variable names. Do not invent account credentials or widen the scope.\n" +
+		"- First run the engine in --validate-only mode. Use the existing guarded Bash tool to launch the browser runner, not a raw unmanaged network subprocess. Preserve ARTEX's current scope and request constraints.\n" +
+		"- Each role gets a fresh browser context. A successful login marker is not enough: visit declared protected routes and record each role's navigation in assessment-input.json in this intent's work directory.\n" +
+		"- Do not evade CAPTCHA, an IdP block, hardware passkeys, or MFA. If no operator-controlled OTP is available, record the blocker; do not report that the authenticated section was tested.\n" +
+		"- After saving the assessment, the offline specialists may evaluate it if ARTEX_SPECIALIST_REVIEW=1. The planner must act on outstanding role-by-route gaps. A coverage checkpoint is not an absence-of-vulnerability verdict.\n"
+}
