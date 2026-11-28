@@ -31,6 +31,8 @@ jobs:
         run: python3 -m unittest discover -s skills/specialist-review-suite/tests -p 'test_*.py' -v
       - name: Test local tool harness
         run: python3 -m unittest discover -s skills/local-tool-harness/tests -p 'test_*.py' -v
+      - name: Test browser assessment exporter
+        run: python3 -m unittest discover -s skills/browser-assessment-export/tests -p 'test_*.py' -v
       - name: Test native agent integration
         run: go test ./agent -run '^Test(AdaptiveTestingGuide|OfflineSpecialistReview|SpecialistReviewRequiresOptIn)$' -count=1
       - name: Frontend static export
