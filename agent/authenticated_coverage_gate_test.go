@@ -110,3 +110,16 @@ func TestAuthenticatedCoverageGoalGate(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestOptInMandatoryAuthenticatedCoverageBlocksPrematureGoalClosure(t *testing.T) {
+	goal, _ := json.Marshal(map[string]string{"text": "Find a specific vulnerability"})
+	base := t.TempDir()
+	t.Setenv("ARTEX_REQUIRE_AUTHENTICATED_COVERAGE", "")
+	if err := authenticatedCoverageGoalGate(base, 74, goal); err != nil {
+		t.Fatal("default generic goal should not implicitly mandate browser coverage", err)
+	}
+	t.Setenv("ARTEX_REQUIRE_AUTHENTICATED_COVERAGE", "1")
+	if err := authenticatedCoverageGoalGate(base, 74, goal); err == nil {
+		t.Fatal("strict authenticated mode closed a generic goal without any login coverage")
+	}
+}
