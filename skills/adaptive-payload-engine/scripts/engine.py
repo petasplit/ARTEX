@@ -58,6 +58,24 @@ def json_literal(s: str) -> str:
     return json.dumps(s, ensure_ascii=False)
 
 
+def json_slash_escaped(s: str) -> str:
+    # JSON permits escaping a slash in any quoted string, unlike a claim
+    # that the target parses a nonstandard representation.
+    return json.dumps(s, ensure_ascii=False).replace("/", "\\/")
+
+
+def json_del_escaped(s: str) -> str:
+    return json.dumps(s, ensure_ascii=True).replace("<", "\\u003c").replace(">", "\\u003e")
+
+
+def percent_lower(s: str) -> str:
+    return pct_all(s).lower()
+
+
+def xml_decimal_quoted(s: str) -> str:
+    return '"' + html_decimal(s) + '"'
+
+
 def json_ascii(s: str) -> str:
     return json.dumps(s, ensure_ascii=True)
 
@@ -90,18 +108,25 @@ class Step:
 
 STEPS = (
     Step("percent-all", ("url-query", "url-path", "multipart-name"), pct_all, unquote),
+    Step("percent-lower-utf8", ("url-query", "url-path", "form", "multipart-name"), percent_lower, unquote),
     Step("percent-conservative", ("url-query", "url-path"), lambda s: quote(s, safe="-._~"), unquote),
     Step("percent-of-percent", ("url-query", "url-path"), lambda s: s.replace("%", "%25"), unquote),
     Step("form-encoded", ("url-query", "form"), lambda s: quote_plus(s, safe=""), unquote_plus),
     Step("form-all", ("form",), lambda s: pct_all(s).replace("%20", "+"), unquote_plus),
     Step("json-ascii", ("json-string", "graphql-string", "javascript-string"), json_ascii, json.loads),
     Step("json-literal", ("json-string", "graphql-string", "javascript-string"), json_literal, json.loads),
+    Step("json-escaped-slashes", ("json-string", "graphql-string", "javascript-string"), json_slash_escaped, json.loads),
+    Step("json-escaped-angle", ("json-string", "javascript-string"), json_del_escaped, json.loads),
     Step("json-unicode", ("json-string", "javascript-string"), json_escapes, json.loads),
     Step("html-numeric", ("html-attribute",), lambda s: '"' + html_numeric(s) + '"', xml_decode),
     Step("html-decimal", ("html-attribute",), lambda s: '"' + html_decimal(s) + '"', xml_decode),
     Step("xml-escaped", ("xml-attribute",), xml_escaped, xml_decode),
     Step("xml-numeric", ("xml-attribute",), xml_numeric, xml_decode),
+    Step("xml-decimal", ("xml-attribute",), xml_decimal_quoted, xml_decode),
+    Step("html-escaped", ("html-attribute",), xml_escaped, xml_decode),
     Step("unicode-nfd", ("unicode-text", "http-header"), lambda s: unicodedata.normalize("NFD", s), lambda s: s),
+    Step("unicode-nfc", ("unicode-text",), lambda s: unicodedata.normalize("NFC", s), lambda s: s),
+    Step("unicode-nfkd", ("unicode-text",), lambda s: unicodedata.normalize("NFKD", s), lambda s: s),
     Step("unicode-nfkc", ("unicode-text",), lambda s: unicodedata.normalize("NFKC", s), lambda s: s),
     Step("header-ows-before", ("http-header",), lambda s: " " + s, header_decode),
     Step("header-ows-after", ("http-header",), lambda s: s + "\t", header_decode),
