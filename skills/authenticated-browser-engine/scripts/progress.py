@@ -11,7 +11,7 @@ import json
 STAGES = frozenset({
     "run_started", "role_started", "session_restored",
     "login_verified", "role_blocked", "route_visited",
-    "role_completed", "run_finished",
+    "role_completed", "run_finished", "run_interrupted",
 })
 
 
@@ -44,7 +44,7 @@ class ProgressRecorder:
         document = {
             "schema": 1,
             "runner": "artex-playwright-python-v1",
-            "state": "finished" if stage == "run_finished" else "running",
+            "state": "finished" if stage == "run_finished" else "interrupted" if stage == "run_interrupted" else "running",
             "updated_at": datetime.now(timezone.utc).isoformat(),
             "sequence": self.seq,
             "events": list(self.events),
