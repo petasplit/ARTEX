@@ -20,6 +20,7 @@ from sso_popup import popup_sso_login
 from progress import ProgressRecorder
 from managed_cdp import connect_managed, managed_cdp_endpoint
 from checkpoint import plan_digest, incomplete_inventory
+from plan_integrity import APPROVED_PLAN_ENV, verify_approved_plan
 
 
 def _secret(role: dict, field: str) -> str:
@@ -405,9 +406,17 @@ def main() -> None:
     parser.add_argument("--validate-only", action="store_true")
     parser.add_argument("--managed", action="store_true", help="attach using server-issued ARTEX CDP proxy")
     args = parser.parse_args()
-    if args.plan.stat().st_size > (1 << 20):
-        parser.error("plan file too large")
-    plan = json.loads(args.plan.read_text(encoding="utf-8"))
+    if args.plan.is_symlink() or args.plan.stat().st_size > (1 << 20):
+        parser.error("plan file is symlinked or too large")
+    raw_plan = args.plan.read_bytes()
+    # Verify the exact bytes we parse, not a previous server-side read.
+    # Standalone runners remain supported without a managed approval.
+    try:
+        verify_approved_plan(raw_plan,
+                             required=args.managed or APPROVED_PLAN_ENV in os.environ)
+    except ValueError:
+        parser.error("browser plan no longer matches operator approval")
+    plan = json.loads(raw_plan.decode("utf-8"))
     if args.validate_only:
         options = validate_plan(plan)
         if args.managed:
