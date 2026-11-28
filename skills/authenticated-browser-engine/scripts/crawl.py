@@ -16,6 +16,7 @@ import time
 from model import MAX_LINKS_PER_PAGE, canonical, new_ledger, validate_plan
 from session_vault import SessionVaultError, store, restore, discard
 from sso_popup import popup_sso_login
+from progress import ProgressRecorder
 
 
 def _secret(role: dict, field: str) -> str:
@@ -183,9 +184,18 @@ def _try_restore_session(page, role: dict, ledger, config: dict,
         return False
 
 
-def run(plan: dict) -> dict:
+def run(plan: dict, progress: ProgressRecorder | None = None) -> dict:
     config = validate_plan(plan)
     ledger = new_ledger(config)
+
+    def emit(role: str, stage: str, blocker: str = "") -> None:
+        if progress is None:
+            return
+        progress.record(
+            role, stage, requests=ledger.requests, discovered=len(ledger.routes),
+            visited=sum(role in item["role_visits"] for item in ledger.routes.values()),
+            blocker=blocker)
+    emit("system", "run_started")
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as e:
@@ -207,8 +217,10 @@ def run(plan: dict) -> dict:
         try:
             for role in config["roles"]:
                 name = role["id"]
+                emit(name, "role_started")
                 if ledger.requests >= ledger.max_requests:
                     ledger.mark_session(name, "blocked", "request_budget_exhausted")
+                    emit(name, "role_blocked", "request_budget_exhausted")
                     continue
                 snapshot = None
                 if use_vault:
@@ -218,6 +230,7 @@ def run(plan: dict) -> dict:
                     except SessionVaultError:
                         # No silent downgrade to plaintext or cached credentials.
                         ledger.mark_session(name, "blocked", "session_vault_unavailable")
+                        emit(name, "role_blocked", "session_vault_unavailable")
                         continue
 
                 context, page = _fresh_context(browser, ledger, timeout_ms, snapshot)
@@ -226,6 +239,8 @@ def run(plan: dict) -> dict:
                     if snapshot is not None:
                         resumed = _try_restore_session(page, role, ledger, config,
                                                        timeout_ms)
+                        if resumed:
+                            emit(name, "session_restored")
                         if not resumed:
                             # Never reuse a failed restoration context for login.
                             if use_vault:
@@ -235,7 +250,11 @@ def run(plan: dict) -> dict:
 
                     if not resumed and not _login(page, role, ledger,
                                                   config["base"], timeout_ms):
+                        emit(name, "role_blocked",
+                             ledger.sessions.get(name, {}).get("blocker", "login_unverified"))
                         continue
+                    if not resumed:
+                        emit(name, "login_verified")
 
                     if use_vault and not resumed:
                         try:
@@ -245,6 +264,7 @@ def run(plan: dict) -> dict:
                         except SessionVaultError:
                             ledger.mark_session(name, "blocked",
                                                 "session_vault_write_failed")
+                            emit(name, "role_blocked", "session_vault_write_failed")
                             continue
 
                     pending = []
@@ -277,6 +297,7 @@ def run(plan: dict) -> dict:
                                     discard(vault_dir, name)
                                 break
                             ledger.visit(name, current, authenticated=True)
+                            emit(name, "route_visited")
                             for href in _collect_links(page, cap_links):
                                 normalized = ledger.discover(href, protected=True)
                                 approved = (plan.get("crawl_discovered_links") is True and
@@ -288,9 +309,12 @@ def run(plan: dict) -> dict:
                             continue
                         time.sleep(config["min_delay_ms"] / 1000)
                 finally:
+                    emit(name, "role_completed",
+                         ledger.sessions.get(name, {}).get("blocker", ""))
                     context.close()
         finally:
             browser.close()
+    emit("system", "run_finished")
     return ledger.report()
 
 def save_private_json(path: Path, document: dict) -> None:
@@ -318,7 +342,7 @@ def main() -> None:
                           "request_budget": options["max_requests"]}))
         return
     try:
-        report = run(plan)
+        report = run(plan, ProgressRecorder(args.out.with_name("browser-progress.json")))
     except RuntimeError as e:
         # Do not expose secrets or browser page contents in error output.
         parser.error(str(e))
