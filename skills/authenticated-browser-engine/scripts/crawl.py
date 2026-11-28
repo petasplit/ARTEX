@@ -147,7 +147,7 @@ def _collect_links(page, cap: int) -> list[str]:
         return []
 
 
-def _fresh_context(browser, ledger, timeout_ms: int, state=None):
+def _fresh_context(browser, ledger, timeout_ms: int, state=None, *, role: str = ""):
     opts = {"accept_downloads": False, "service_workers": "block"}
     if state is not None:
         opts["storage_state"] = state
@@ -163,6 +163,12 @@ def _fresh_context(browser, ledger, timeout_ms: int, state=None):
             route.abort()
 
     context.route("**/*", scoped_route)
+    if role:
+        # Observe only XHR/fetch calls made after the role's authenticated
+        # marker has been verified. The ledger excludes IdPs and off-origin
+        # requests and records no headers, query strings or request bodies.
+        context.on("request", lambda request: ledger.observe_api(
+            role, request.url, request.method, request.resource_type))
     page = context.new_page()
     page.set_default_timeout(timeout_ms)
     return context, page
@@ -263,7 +269,7 @@ def run(plan: dict, progress: ProgressRecorder | None = None, *, managed: bool =
                             emit(name, "role_blocked", "session_vault_unavailable")
                             continue
 
-                    context, page = _fresh_context(browser, ledger, timeout_ms, snapshot)
+                    context, page = _fresh_context(browser, ledger, timeout_ms, snapshot, role=name)
                     try:
                         resumed = False
                         if snapshot is not None:
@@ -276,7 +282,7 @@ def run(plan: dict, progress: ProgressRecorder | None = None, *, managed: bool =
                                 if use_vault:
                                     discard(vault_dir, name)
                                 context.close()
-                                context, page = _fresh_context(browser, ledger, timeout_ms)
+                                context, page = _fresh_context(browser, ledger, timeout_ms, role=name)
 
                         if not resumed and not _login(page, role, ledger,
                                                       config["base"], timeout_ms):
