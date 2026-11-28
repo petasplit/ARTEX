@@ -25,6 +25,7 @@ func TestReadBrowserCoverageSanitized(t *testing.T) {
 	}
 	assessment := map[string]any{
 		"schema": 1, "runner": "artex-playwright-python-v1",
+		"run_status": "finished",
 		"generated_at_unix": time.Now().Unix(),
 		"coverage_complete": false,
 		"roles_expected":    []string{"member", "admin"},
@@ -74,6 +75,7 @@ func TestReadBrowserCoverageRequiresDistinctRolesAndVisits(t *testing.T) {
 	}
 	assessment := map[string]any{
 		"schema": 1, "runner": "artex-playwright-python-v1",
+		"run_status": "finished",
 		"generated_at_unix": time.Now().Unix(),
 		"coverage_complete": true,
 		"roles_expected":    []string{"member", "admin"},
@@ -115,6 +117,14 @@ func TestReadBrowserCoverageRequiresDistinctRolesAndVisits(t *testing.T) {
 	}
 	if got := readBrowserCoverage(base, "81"); got.CompleteIntents != 1 {
 		t.Fatalf("verified role matrix should be complete: %+v", got)
+	}
+	assessment["run_status"] = "interrupted"
+	body, _ = json.Marshal(assessment)
+	if err := os.WriteFile(filepath.Join(dir, "assessment-input.json"), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := readBrowserCoverage(base, "81"); got.CompleteIntents != 0 {
+		t.Fatal("interrupted browser report must never be counted as complete")
 	}
 }
 
