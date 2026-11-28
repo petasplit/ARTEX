@@ -99,3 +99,57 @@ For a *test IdP* that uses a popup, put an \`sso\` object inside a role. Example
 \`\`\`
 
 The IdP origin must be exact; it is allowed only for the operator-approved SSO login flow and never added to the application's tested-route inventory. All browser requests, including IdP requests, count against the **browser-specific** budget. The runner fills only the configured test login fields and verifies the relying-party authenticated marker. Unsupported consent screens, CAPTCHA, hardware passkeys, and unknown providers become blockers rather than bypass opportunities. The local Chromium smoke test includes a synthetic popup IdP and callback.
+
+## ARTEX server-managed Chrome DevTools mode
+
+This is a new, opt-in **server-owned integration**, separate from the standalone
+Python browser runner. The server issues a temporary authenticated CDP endpoint,
+holds the ARTEX shared-browser lease, checks operator takeover, and revokes the
+token when the operation ends. The Python runner does not launch Chromium in
+this mode. Only exact loopback ARTEX proxy endpoints are accepted.
+
+**Operator configuration** (restart ARTEX after setting the environment):
+
+\`\`\`text
+ARTEX_SHARED_BROWSER=true
+ARTEX_MANAGED_BROWSER_TASK_IDS=42,43
+\`\`\`
+
+Only tasks whose numeric IDs appear in the server's own environment may use the
+host tool \`run_managed_browser_plan\`. A worker cannot self-authorize by writing
+a JSON file. The separate native target-approval gate is **not yet wired**
+through this Python path: when it is enabled, the tool fails closed and directs
+the worker to ARTEX's existing gated browser MCP instead.
+
+Place a \`browser-plan.json\` in the current intent directory
+\`data/tasks/<task-id>/i<intent-id>/\`. It must contain exact
+\`allowed_origins\`, test-account role selectors, a modest request budget,
+and the additional root field:
+
+\`\`\`json
+"operator_approved_managed_browser": true
+\`\`\`
+
+The operator must approve that plan **and** authorize the task ID in the
+server environment. The worker calls \`run_managed_browser_plan\` with
+\`{"mode":"validate"}\` first, then \`{"mode":"run"}\`.
+Only the server may provide the CDP token; never supply it, a private URL, a
+password, or a script as a tool argument.
+
+The backend forwards only environment values explicitly named as
+\`ARTEX_TEST_...\` variables by the plan. It does not forward the PostgreSQL
+DSN, API keys, or ambient server secrets. The child runs as the configured
+ARTEX executor identity. Test-account passwords and CDP tokens remain
+sensitive even though stdout and stderr are not shown to the model.
+
+The runner isolates roles into fresh browser contexts and applies the same
+exact-origin request checks and bounded per-run request budget as standalone
+mode. Human challenges are not bypassed: use ARTEX's normal
+\`ask_operator\` handoff and shared-browser control. A disconnected/expired
+lease fails the tool rather than launching an unmanaged browser.
+
+**Limitations:** The server-managed browser tool is only available when the
+operator enables it. It has not yet been proven against external identity
+providers, and the Python runner still accounts for HTTP requests locally.
+The native MCP tool-call budget remains separate; no universal cross-tool
+HTTP-request quota is claimed. Browser route visits are not security findings.
