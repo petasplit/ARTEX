@@ -29,7 +29,7 @@ type browserCoverageIntent struct {
 }
 
 type browserCoverageResponse struct {
-	NativeBrowser *nativeBrowserProgress `json:"native_browser,omitempty"`
+	NativeBrowser   *nativeBrowserProgress  `json:"native_browser,omitempty"`
 	TaskID          string                  `json:"task_id"`
 	Available       bool                    `json:"available"`
 	Intents         []browserCoverageIntent `json:"intents"`
