@@ -130,6 +130,7 @@ func readBrowserCoverage(dataDir, taskID string) browserCoverageResponse {
 		var assessment struct {
 			Schema           int      `json:"schema"`
 			Runner           string   `json:"runner"`
+			RunStatus        string   `json:"run_status"`
 			GeneratedAtUnix  int64    `json:"generated_at_unix"`
 			CoverageComplete bool     `json:"coverage_complete"`
 			RolesExpected    []string `json:"roles_expected"`
@@ -191,8 +192,9 @@ func readBrowserCoverage(dataDir, taskID string) browserCoverageResponse {
 			row.Fresh = assessment.GeneratedAtUnix >= now-86400 && assessment.GeneratedAtUnix <= now+300
 			// Mirror the native goal gate's route/role matrix checks.
 			// This UI remains advisory; real findings need independent proof.
-			row.CoverageComplete = row.Fresh && assessment.CoverageComplete &&
-				row.OutstandingGaps == 0 && validRoles && protected > 0 &&
+			row.CoverageComplete = row.Fresh && assessment.RunStatus == "finished" &&
+				assessment.CoverageComplete && row.OutstandingGaps == 0 &&
+				validRoles && protected > 0 &&
 				matrixCovered && row.AuthenticatedRoles == row.ExpectedRoles
 			if row.RoutesDiscovered == 0 {
 				row.RoutesDiscovered = len(assessment.Routes)
