@@ -176,10 +176,10 @@ class RouteLedger:
             if state != "authenticated":
                 gaps.append({"kind": "login_unverified", "role": role})
             for url, item in self.routes.items():
-                if not item["requires_auth"]:
-                    continue
-                verified = bool(item["role_visits"].get(role, {}).get("authenticated"))
-                if not verified:
+                visit = item["role_visits"].get(role, {})
+                if not visit:
+                    gaps.append({"kind": "discovered_route_unvisited", "role": role, "route": url})
+                elif item["requires_auth"] and not visit.get("authenticated"):
                     gaps.append({"kind": "protected_route_unvisited", "role": role, "route": url})
         return {
             "schema": 1, "runner": "artex-playwright-python-v1",
@@ -191,7 +191,7 @@ class RouteLedger:
             "request_budget": {"used": self.requests, "max": self.max_requests,
                                "denied": self.denied_requests},
             "gaps": gaps[:240],
-            "coverage_complete": bool(all_roles and self.routes and not gaps),
+            "coverage_complete": bool(all_roles and any(x["requires_auth"] for x in self.routes.values()) and not gaps),
             "secure_verdict": None,
             "findings": [], "artifacts": [], "baseline": [], "negative_controls": [],
             "note": "Authenticated navigation coverage is not a security-test result.",
