@@ -136,8 +136,11 @@ server environment. The worker calls \`run_managed_browser_plan\` with
 Only the server may provide the CDP token; never supply it, a private URL, a
 password, or a script as a tool argument.
 
-The backend forwards only environment values explicitly named as
-\`ARTEX_TEST_...\` variables by the plan. It does not forward the PostgreSQL
+The backend forwards only test-account credential variables namespaced to the authorized task,
+e.g. \`ARTEX_TEST_T42_MEMBER_EMAIL\` and \`ARTEX_TEST_T42_MEMBER_PASSWORD\` for task #42. A
+plan cannot request a different task ID's variables. When the session vault is enabled,
+ARTEX derives a separate AES-256 key per task from the operator's master
+\`ARTEX_BROWSER_VAULT_KEY\`, without exposing the master to the runner. It does not forward the PostgreSQL
 DSN, API keys, or ambient server secrets. The child runs as the configured
 ARTEX executor identity. Test-account passwords and CDP tokens remain
 sensitive even though stdout and stderr are not shown to the model.
