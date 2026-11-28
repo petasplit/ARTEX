@@ -27,13 +27,13 @@ func TestReadBrowserCoverageSanitized(t *testing.T) {
 		"schema": 1, "runner": "artex-playwright-python-v1",
 		"generated_at_unix": time.Now().Unix(),
 		"coverage_complete": false,
-		"roles_expected": []string{"member", "admin"},
+		"roles_expected":    []string{"member", "admin"},
 		"sessions": []map[string]any{
 			{"role": "member", "state": "authenticated"},
 			{"role": "admin", "state": "blocked", "blocker": "mfa"},
 		},
 		"routes": []map[string]any{{"url": "https://private.example/settings?session=secret"}},
-		"gaps": []map[string]any{{"kind": "route_unvisited", "url": "secret"}},
+		"gaps":   []map[string]any{{"kind": "route_unvisited", "url": "secret"}},
 		"cookie": "MUST_NOT_LEAK",
 	}
 	for name, payload := range map[string]any{
