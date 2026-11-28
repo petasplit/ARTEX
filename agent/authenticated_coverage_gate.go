@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Explicit authenticated-route-coverage goals require a *separate browser
@@ -34,6 +35,7 @@ func explicitAuthenticatedCoverageGoal(payload json.RawMessage) bool {
 type browserCheckpoint struct {
 	Schema           int      `json:"schema"`
 	Runner           string   `json:"runner"`
+	GeneratedAtUnix  int64    `json:"generated_at_unix"`
 	CoverageComplete bool     `json:"coverage_complete"`
 	RolesExpected    []string `json:"roles_expected"`
 	Sessions         []struct {
@@ -59,6 +61,12 @@ func browserCheckpointComplete(c browserCheckpoint) error {
 	if !c.CoverageComplete || len(c.Gaps) != 0 {
 		return errors.New("browser coverage has outstanding gaps")
 	}
+	now := time.Now().Unix()
+	// A route/role matrix from an old authenticated session is not a current
+	// completion checkpoint. The browser runner timestamps each report.
+	if c.GeneratedAtUnix < now-86400 || c.GeneratedAtUnix > now+300 {
+		return errors.New("browser coverage checkpoint is missing or stale")
+	}
 	if len(c.RolesExpected) < 1 || len(c.RolesExpected) > 6 {
 		return errors.New("browser checkpoint has no bounded declared role set")
 	}
@@ -69,14 +77,19 @@ func browserCheckpointComplete(c browserCheckpoint) error {
 		}
 	}
 	protected := 0
+	if len(c.Routes) == 0 {
+		return errors.New("browser route inventory is empty")
+	}
 	for _, route := range c.Routes {
-		if !route.RequiresAuth {
-			continue
+		if route.URL == "" {
+			return errors.New("browser route without address")
 		}
-		protected++
+		if route.RequiresAuth {
+			protected++
+		}
 		for _, role := range c.RolesExpected {
 			if !sessions[role] || !route.RoleVisits[role].Authenticated {
-				return fmt.Errorf("authenticated browser route coverage missing for role %s", role)
+				return fmt.Errorf("browser route coverage missing for role %s", role)
 			}
 		}
 	}
