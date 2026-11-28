@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 
 import { AlertTriangleIcon, CheckCircle2Icon, Globe2Icon, LockKeyholeIcon, RefreshCwIcon } from "lucide-react";
 
@@ -64,10 +65,18 @@ export function BrowserCoverageTab({ taskId }: { taskId: string }) {
             Read-only progress from operator-authorized Playwright test accounts. Browser visits are not proof of a security flaw or its absence.
           </p>
         </div>
-        <Button size="sm" variant="outline" onClick={() => window.location.reload()}>
-          <RefreshCwIcon className="size-3.5" />
-          Refresh
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button asChild size="sm" variant="outline">
+            <Link href="/function/browser">
+              <Globe2Icon className="size-3.5" />
+              Open ARTEX shared browser
+            </Link>
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => window.location.reload()}>
+            <RefreshCwIcon className="size-3.5" />
+            Refresh
+          </Button>
+        </div>
       </div>
 
       {error && (
