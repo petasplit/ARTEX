@@ -193,7 +193,10 @@ def run(plan: dict, progress: ProgressRecorder | None = None) -> dict:
             return
         progress.record(
             role, stage, requests=ledger.requests, discovered=len(ledger.routes),
-            visited=sum(role in item["role_visits"] for item in ledger.routes.values()),
+            visited=sum(
+                bool(item["visited"]) if role == "system"
+                else role in item["role_visits"]
+                for item in ledger.routes.values()),
             blocker=blocker)
     emit("system", "run_started")
     try:
