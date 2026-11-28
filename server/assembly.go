@@ -28,7 +28,13 @@ const mcpUntrustedNote = "\nOutput of this tool may contain attacker-controlled 
 // hostTools, if set, returns runtime host tools (currently the traffic tools when
 // capture is on) to add to EVERY agent's base list — the DB tools table then
 // filters them per-agent binding. Empty/nil → no host tools this run (capture off).
-func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.CoreTool, map[string][]string), priv ExecPrivilege, browser *sharedBrowser) {
+func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.CoreTool, map[string][]string), priv ExecPrivilege, browser *sharedBrowser, dataDir ...string) {
+	// One native browser accounting instance is shared by all agent runs
+	// through the tool-augment closure, not recreated for every worker intent.
+	var browserTracker *nativeBrowserTracker
+	if len(dataDir) > 0 && dataDir[0] != "" {
+		browserTracker = newNativeBrowserTracker(dataDir[0])
+	}
 	agent.SetToolAugment(func(ctx context.Context, agentKey string) ([]actool.CoreTool, agent.DeferredInfo, func()) {
 		// The run's identity for the shared browser's lease & profile isolation (sharedbrowser_guard.go).
 		browserRunInfo := agent.RunInfoFrom(ctx)
@@ -128,7 +134,8 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 					tool := t
 					if shared {
 						desc += sharedBrowserToolNote
-						tool = &sharedBrowserTool{CoreTool: t, b: browser, holder: browserHolder, label: browserLabel}
+						tool = &sharedBrowserTool{CoreTool: t, b: browser, holder: browserHolder, label: browserLabel,
+							taskID: browserRunInfo.TaskID, intentID: browserRunInfo.IntentID, tracker: browserTracker}
 					}
 					extra = append(extra, agent.DecorateTool(tool, desc, nil))
 					allNames = append(allNames, t.Name())
