@@ -15,7 +15,9 @@ import (
 // vulnerability was or was not found. Existing prove_goal provenance/traffic
 // checks still apply after this gate passes.
 func explicitAuthenticatedCoverageGoal(payload json.RawMessage) bool {
-	var p struct{ Text string `json:"text"` }
+	var p struct {
+		Text string `json:"text"`
+	}
 	if json.Unmarshal(payload, &p) != nil {
 		return false
 	}
@@ -30,11 +32,11 @@ func explicitAuthenticatedCoverageGoal(payload json.RawMessage) bool {
 }
 
 type browserCheckpoint struct {
-	Schema          int    `json:"schema"`
-	Runner          string `json:"runner"`
-	CoverageComplete bool  `json:"coverage_complete"`
-	RolesExpected   []string `json:"roles_expected"`
-	Sessions        []struct {
+	Schema           int      `json:"schema"`
+	Runner           string   `json:"runner"`
+	CoverageComplete bool     `json:"coverage_complete"`
+	RolesExpected    []string `json:"roles_expected"`
+	Sessions         []struct {
 		Role  string `json:"role"`
 		State string `json:"state"`
 	} `json:"sessions"`
