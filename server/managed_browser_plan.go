@@ -35,6 +35,7 @@ type managedBrowserPlan struct {
 		OTPEnv      string `json:"otp_env"`
 		OTPFileEnv  string `json:"otp_file_env"`
 		SSO         *struct {
+			AllowedIDPOrigins []string `json:"allowed_idp_origins"`
 			UsernameEnv string `json:"username_env"`
 			PasswordEnv string `json:"password_env"`
 			OTPEnv      string `json:"otp_env"`
@@ -170,7 +171,7 @@ func boundedManagedFile(path string, max int64) bool {
 func (s *Server) toolRunManagedBrowserPlan() actool.CoreTool {
 	return wrTool("run_managed_browser_plan",
 		"Validate or run the fixed task/intent browser-plan.json through the ARTEX server-owned shared Chromium. "+
-			"Requires ARTEX_MANAGED_BROWSER_TASK_IDS to include the numeric task, operator approval in the plan, and shared browser enabled. "+
+			"Requires ARTEX_MANAGED_BROWSER_TASK_IDS and ARTEX_MANAGED_BROWSER_ORIGINS_T<id> in the server environment, operator approval in the plan, and shared browser enabled. "+
 			"Use only declared test accounts and in-scope origins. This runner refuses tasks whose separate target approval gate is enabled; "+
 			"it cannot bypass CAPTCHA or hardware MFA. No CDP token or script path is accepted from the agent.",
 		objSchema(map[string]any{
@@ -213,6 +214,15 @@ func (s *Server) toolRunManagedBrowserPlan() actool.CoreTool {
 			}
 			if !managedBrowserVaultConfined(plan) {
 				return actool.Errorf("managed browser encrypted session directory must be browser-vault inside this intent"), nil
+			}
+			// The plan lives in an agent-writable intent workspace. Never treat
+			// its own approval flag or origins as operator-enforced scope.
+			// This separate task-specific environment setting cannot be
+			// expanded by a worker editing browser-plan.json.
+			operatorOrigins := os.Getenv(managedBrowserOriginsPrefix +
+				strconv.FormatInt(ri.TaskID, 10))
+			if managedOperatorApprovesPlan(plan, operatorOrigins) != nil {
+				return actool.Errorf("managed browser origins require separate per-task operator approval"), nil
 			}
 			python, prefix := managedBrowserPython()
 			if python == "" {
