@@ -192,6 +192,7 @@ def run(plan: dict, progress: ProgressRecorder | None = None, *, managed: bool =
     config = validate_plan(plan)
     ledger = new_ledger(config)
     digest = plan_digest(config, plan)
+    previous_routes = []
     if checkpoint_path is not None:
         previous_routes, used_requests = incomplete_inventory(checkpoint_path, config, digest)
         # Resume only the scope-checked route inventory and cumulative budget.
@@ -300,6 +301,15 @@ def run(plan: dict, progress: ProgressRecorder | None = None, *, managed: bool =
                             url = ledger.discover(path, protected=path in config["protected_paths"])
                             if url is not None and url not in pending:
                                 pending.append(url)
+                        if (plan.get("crawl_discovered_links") is True and
+                                plan.get("operator_approved_link_navigation") is True):
+                            # Previously discovered inventory is queued only
+                            # under explicit navigation approval. No old role
+                            # visit evidence is imported into this browser run.
+                            for old_url, _ in previous_routes:
+                                if (_safe_discovered_navigation(old_url) and
+                                        old_url not in pending):
+                                    pending.append(old_url)
 
                         while pending and len(seen) < config["max_pages_per_role"]:
                             if ledger.requests >= ledger.max_requests:
@@ -324,7 +334,6 @@ def run(plan: dict, progress: ProgressRecorder | None = None, *, managed: bool =
                                         discard(vault_dir, name)
                                     break
                                 ledger.visit(name, current, authenticated=True)
-                                emit(name, "route_visited")
                                 for href in _collect_links(page, cap_links):
                                     normalized = ledger.discover(href, protected=True)
                                     approved = (plan.get("crawl_discovered_links") is True and
@@ -332,6 +341,9 @@ def run(plan: dict, progress: ProgressRecorder | None = None, *, managed: bool =
                                     if (approved and normalized and _safe_discovered_navigation(normalized)
                                             and normalized not in seen and normalized not in pending):
                                         pending.append(normalized)
+                                # Commit both verified visit and newly discovered
+                                # route inventory before the next navigation.
+                                emit(name, "route_visited")
                             except Exception as exc:
                                 # When the server revokes the CDP lease (for
                                 # example during an operator takeover), stop
