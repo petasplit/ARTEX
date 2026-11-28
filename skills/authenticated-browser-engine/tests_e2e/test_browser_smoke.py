@@ -6,7 +6,10 @@ Python package and a locally installed Chromium browser.
 from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 import os
+import tempfile
+from unittest.mock import patch
 from pathlib import Path
 import sys
 import threading
@@ -120,6 +123,66 @@ class BrowserSmoke(unittest.TestCase):
         self.assertTrue(all(r["role_visits"]["member"]["authenticated"]
                             for r in report["routes"] if r["requires_auth"]))
         self.assertIsNone(report["secure_verdict"])
+
+    def test_incomplete_checkpoint_resumes_inventory_not_prior_auth_credit(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "assessment-input.json"
+            old = {k: os.environ.get(k) for k in (
+                "ARTEX_TEST_SMOKE_EMAIL", "ARTEX_TEST_SMOKE_PASSWORD")}
+            os.environ["ARTEX_TEST_SMOKE_EMAIL"] = "test-user@example.test"
+            os.environ["ARTEX_TEST_SMOKE_PASSWORD"] = "test-password"
+            try:
+                first = run(self.plan(), checkpoint_path=path)
+                self.assertTrue(first["coverage_complete"], first["gaps"])
+                self.assertEqual(first["run_status"], "finished")
+                self.assertTrue(path.is_file())
+
+                # The simulated interruption contains historical successful
+                # visits, including a discovered route not in configured seeds.
+                prior = json.loads(path.read_text("utf-8"))
+                prior["run_status"] = "interrupted"
+                prior["coverage_complete"] = False
+                prior["routes"].append({
+                    "url": self.origin + "/previously-discovered",
+                    "requires_auth": True, "visited_authenticated": True,
+                    "role_visits": {"member": {"authenticated": True}},
+                })
+                previous_requests = prior["request_budget"]["used"]
+                path.write_text(json.dumps(prior), encoding="utf-8")
+
+                # A failed new login must NOT receive authenticated route
+                # credit from the old run. The same intent also keeps its
+                # previously consumed request budget.
+                os.environ["ARTEX_TEST_SMOKE_PASSWORD"] = "wrong-password"
+                resumed = run(self.plan(), checkpoint_path=path)
+                self.assertFalse(resumed["coverage_complete"])
+                self.assertEqual(resumed["run_status"], "finished")
+                self.assertGreater(resumed["request_budget"]["used"], previous_requests)
+                past = [r for r in resumed["routes"]
+                        if r["url"].endswith("/previously-discovered")]
+                self.assertEqual(len(past), 1)
+                self.assertEqual(past[0]["role_visits"], {})
+                self.assertTrue(any(g["kind"] == "discovered_route_unvisited"
+                                    for g in resumed["gaps"]))
+            finally:
+                for key, value in old.items():
+                    if value is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = value
+
+    def test_managed_disconnect_records_incomplete_private_checkpoint(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "assessment-input.json"
+            with patch("crawl.connect_managed",
+                       side_effect=RuntimeError("PRIVATE_CDP_TOKEN_MUST_NOT_LEAK")):
+                with self.assertRaisesRegex(RuntimeError, "browser_run_interrupted"):
+                    run(self.plan(), managed=True, checkpoint_path=path)
+            data = json.loads(path.read_text("utf-8"))
+            self.assertFalse(data["coverage_complete"])
+            self.assertEqual(data["run_status"], "interrupted")
+            self.assertNotIn("PRIVATE_CDP_TOKEN_MUST_NOT_LEAK",
+                             path.read_text("utf-8"))
 
     def test_bad_credentials_do_not_count_as_coverage(self):
         os.environ["ARTEX_TEST_SMOKE_EMAIL"] = "test-user@example.test"
