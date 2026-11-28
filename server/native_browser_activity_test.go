@@ -20,6 +20,29 @@ func TestNativeBrowserToolLimit(t *testing.T) {
 	}
 }
 
+func TestNativeBrowserLimitRequiresSharedBrowser(t *testing.T) {
+	root := t.TempDir()
+	for _, tc := range []struct {
+		config string
+		strict bool
+	}{
+		{"", false},
+		{"0", false},
+		{"15", true},
+		{"garbled", true},
+	} {
+		t.Run("config_"+tc.config, func(t *testing.T) {
+			t.Setenv("ARTEX_NATIVE_BROWSER_TOOL_LIMIT", tc.config)
+			if got := newNativeBrowserTracker(root).RequiresSharedBrowser(); got != tc.strict {
+				t.Fatalf("config %q requires shared browser=%v; want %v", tc.config, got, tc.strict)
+			}
+		})
+	}
+	if (*nativeBrowserTracker)(nil).RequiresSharedBrowser() {
+		t.Fatal("nil tracker should not change original browser behavior")
+	}
+}
+
 func TestNativeBrowserTrackerPersistsAcrossWorkersAndRestart(t *testing.T) {
 	t.Setenv("ARTEX_NATIVE_BROWSER_TOOL_LIMIT", "3")
 	base := t.TempDir()
