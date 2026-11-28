@@ -66,6 +66,58 @@ func TestReadBrowserCoverageSanitized(t *testing.T) {
 	}
 }
 
+func TestReadBrowserCoverageRequiresDistinctRolesAndVisits(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "tasks", "81", "i2")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	assessment := map[string]any{
+		"schema": 1, "runner": "artex-playwright-python-v1",
+		"generated_at_unix": time.Now().Unix(),
+		"coverage_complete": true,
+		"roles_expected": []string{"member", "admin"},
+		"sessions": []map[string]any{
+			{"role": "member", "state": "authenticated"},
+			{"role": "member", "state": "authenticated"},
+		},
+		"routes": []map[string]any{{
+			"url": "https://lab.example.test/settings",
+			"requires_auth": true,
+			"role_visits": map[string]any{
+				"member": map[string]any{"authenticated": true},
+			},
+		}},
+		"gaps": []any{},
+	}
+	body, _ := json.Marshal(assessment)
+	if err := os.WriteFile(filepath.Join(dir, "assessment-input.json"), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := readBrowserCoverage(base, "81")
+	if !got.Available || got.CompleteIntents != 0 || len(got.Intents) != 1 {
+		t.Fatalf("incomplete role matrix credited as complete: %+v", got)
+	}
+	if got.Intents[0].AuthenticatedRoles != 1 {
+		t.Fatalf("duplicate member session inflated role counts: %+v", got.Intents[0])
+	}
+	assessment["sessions"] = []map[string]any{
+		{"role": "member", "state": "authenticated"},
+		{"role": "admin", "state": "authenticated"},
+	}
+	assessment["routes"].([]map[string]any)[0]["role_visits"] = map[string]any{
+		"member": map[string]any{"authenticated": true},
+		"admin": map[string]any{"authenticated": true},
+	}
+	body, _ = json.Marshal(assessment)
+	if err := os.WriteFile(filepath.Join(dir, "assessment-input.json"), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := readBrowserCoverage(base, "81"); got.CompleteIntents != 1 {
+		t.Fatalf("verified role matrix should be complete: %+v", got)
+	}
+}
+
 func TestReadBrowserCoverageNoTaskOrSymlink(t *testing.T) {
 	base := t.TempDir()
 	if got := readBrowserCoverage(base, "../../etc"); got.Available {
