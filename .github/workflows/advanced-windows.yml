@@ -69,6 +69,59 @@ jobs:
             dist/SHA256SUMS
           retention-days: 14
 
+  windows-native-smoke:
+    needs: windows-amd64
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download exact Windows build from this workflow
+        uses: actions/download-artifact@v4
+        with:
+          name: artex-windows-amd64-native-browser
+          path: incoming
+      - name: Verify portable package and run executable on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archives = @(Get-ChildItem -LiteralPath incoming -File -Filter '*.zip')
+          if ($archives.Count -ne 1) {
+            throw "Expected one Windows release ZIP; got $($archives.Count)"
+          }
+          $checks = Get-Content -LiteralPath 'incoming/SHA256SUMS' -Raw
+          $expected = ($checks -split '\s+')[0]
+          $actual = (Get-FileHash -LiteralPath $archives[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if (-not $expected -or $expected -ne $actual) {
+            throw 'Release ZIP checksum mismatch'
+          }
+          Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath unpacked
+          $binaries = @(Get-ChildItem unpacked -Recurse -File -Filter artex.exe)
+          if ($binaries.Count -ne 1) {
+            throw "Expected one packaged artex.exe; got $($binaries.Count)"
+          }
+          $root = Split-Path -Parent $binaries[0].FullName
+          if (-not (Test-Path -LiteralPath (Join-Path $root 'start.bat'))) {
+            throw 'Portable Windows startup script missing'
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $root 'config.example.json'))) {
+            throw 'Portable Windows config template missing'
+          }
+          $skills = @(Get-ChildItem (Join-Path $root 'skills') -Recurse -File -Filter SKILL.md)
+          if ($skills.Count -lt 31) {
+            throw "Expected at least 31 packaged skills, got $($skills.Count)"
+          }
+          $stdout = Join-Path $env:RUNNER_TEMP 'artex-help-stdout.txt'
+          $stderr = Join-Path $env:RUNNER_TEMP 'artex-help-stderr.txt'
+          $p = Start-Process -FilePath $binaries[0].FullName -ArgumentList '-h' -WorkingDirectory $root -NoNewWindow -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          if ($p.ExitCode -ne 0) {
+            throw "Windows executable help launch failed with exit code $($p.ExitCode)"
+          }
+          $help = (Get-Content -LiteralPath $stderr -Raw) + (Get-Content -LiteralPath $stdout -Raw)
+          if (-not $help.Contains('shared-browser') -or -not $help.Contains('addr')) {
+            throw 'Executable did not print expected ARTEX command-line options'
+          }
+          Write-Host "Windows native executable smoke: PASS ($($skills.Count) skills)"
+          Write-Host "Release ZIP SHA256: $actual"
+
   browser-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 30
