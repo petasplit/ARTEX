@@ -16,7 +16,7 @@ func TestOfflineBrowserProgressSummaries(t *testing.T) {
 	}
 	payload := map[string]any{
 		"schema": 1, "runner": "artex-playwright-python-v1",
-		"state":  "running",
+		"state": "running",
 		"events": []map[string]any{{
 			"role": "member", "stage": "route_visited",
 			"requests": 21, "routes_discovered": 6, "routes_visited": 3,
