@@ -23,6 +23,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Go formatting diagnostics
+        run: gofmt -d agent/specialist_review_bridge.go agent/specialist_review_bridge_test.go
       - name: Test adaptive payload engine
         run: python3 -m unittest discover -s skills/adaptive-payload-engine/tests -p 'test_*.py' -v
       - name: Test offline specialists
