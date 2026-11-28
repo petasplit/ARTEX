@@ -42,7 +42,8 @@ type managedBrowserPlan struct {
 		} `json:"sso"`
 	} `json:"roles"`
 	SessionVault struct {
-		Enabled bool `json:"enabled"`
+		Enabled   bool   `json:"enabled"`
+		Directory string `json:"directory"`
 	} `json:"session_vault"`
 }
 
@@ -136,6 +137,16 @@ func managedBrowserEnv(plan managedBrowserPlan, endpoint string, taskID int64) (
 	return out, nil
 }
 
+// The managed runner's role-specific session vault is confined to this
+// intent, never a caller-supplied absolute path or another task's directory.
+func managedBrowserVaultConfined(plan managedBrowserPlan) bool {
+	if !plan.SessionVault.Enabled {
+		return true
+	}
+	return filepath.Clean(plan.SessionVault.Directory) == "browser-vault" &&
+		plan.SessionVault.Directory != ""
+}
+
 func managedBrowserPython() (string, []string) {
 	if runtime.GOOS == "windows" {
 		if py, err := exec.LookPath("py.exe"); err == nil {
@@ -199,6 +210,9 @@ func (s *Server) toolRunManagedBrowserPlan() actool.CoreTool {
 			var plan managedBrowserPlan
 			if json.Unmarshal(content, &plan) != nil || !plan.OperatorApproved {
 				return actool.Errorf("managed browser plan is not operator-approved"), nil
+			}
+			if !managedBrowserVaultConfined(plan) {
+				return actool.Errorf("managed browser encrypted session directory must be browser-vault inside this intent"), nil
 			}
 			python, prefix := managedBrowserPython()
 			if python == "" {
