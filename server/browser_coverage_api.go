@@ -119,7 +119,13 @@ func readBrowserCoverage(dataDir, taskID string) browserCoverageResponse {
 				Role  string `json:"role"`
 				State string `json:"state"`
 			} `json:"sessions"`
-			Routes        []json.RawMessage `json:"routes"`
+			Routes []struct {
+				URL          string `json:"url"`
+				RequiresAuth bool   `json:"requires_auth"`
+				RoleVisits   map[string]struct {
+					Authenticated bool `json:"authenticated"`
+				} `json:"role_visits"`
+			} `json:"routes"`
 			Gaps          []json.RawMessage `json:"gaps"`
 			RequestBudget struct {
 				Used int `json:"used"`
@@ -129,12 +135,34 @@ func readBrowserCoverage(dataDir, taskID string) browserCoverageResponse {
 		if hasAssessment && assessment.Schema == 1 &&
 			assessment.Runner == "artex-playwright-python-v1" {
 			row.ExpectedRoles = len(assessment.RolesExpected)
-			if row.ExpectedRoles > 6 {
-				row.ExpectedRoles = 0
+			expected := map[string]bool{}
+			for _, role := range assessment.RolesExpected {
+				if role != "" {
+					expected[role] = true
+				}
 			}
+			validRoles := row.ExpectedRoles > 0 && row.ExpectedRoles <= 6 &&
+				len(expected) == row.ExpectedRoles
+			authenticated := map[string]bool{}
 			for _, session := range assessment.Sessions {
-				if session.State == "authenticated" && row.AuthenticatedRoles < 6 {
-					row.AuthenticatedRoles++
+				if expected[session.Role] && session.State == "authenticated" {
+					authenticated[session.Role] = true
+				}
+			}
+			row.AuthenticatedRoles = len(authenticated)
+			matrixCovered := len(assessment.Routes) > 0
+			protected := 0
+			for _, route := range assessment.Routes {
+				if route.URL == "" {
+					matrixCovered = false
+				}
+				if route.RequiresAuth {
+					protected++
+				}
+				for role := range expected {
+					if !authenticated[role] || !route.RoleVisits[role].Authenticated {
+						matrixCovered = false
+					}
 				}
 			}
 			row.OutstandingGaps = len(assessment.Gaps)
@@ -143,11 +171,11 @@ func readBrowserCoverage(dataDir, taskID string) browserCoverageResponse {
 			}
 			now := time.Now().Unix()
 			row.Fresh = assessment.GeneratedAtUnix >= now-86400 && assessment.GeneratedAtUnix <= now+300
-			// The existing native goal gate independently recomputes the
-			// role x protected-route matrix; this UI is advisory only.
+			// Mirror the native goal gate's route/role matrix checks.
+			// This UI remains advisory; real findings need independent proof.
 			row.CoverageComplete = row.Fresh && assessment.CoverageComplete &&
-				row.OutstandingGaps == 0 && row.ExpectedRoles > 0 &&
-				row.AuthenticatedRoles == row.ExpectedRoles && len(assessment.Routes) > 0
+				row.OutstandingGaps == 0 && validRoles && protected > 0 &&
+				matrixCovered && row.AuthenticatedRoles == row.ExpectedRoles
 			if row.RoutesDiscovered == 0 {
 				row.RoutesDiscovered = len(assessment.Routes)
 			}
