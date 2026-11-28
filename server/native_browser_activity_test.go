@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/Autumn-27/artex/db"
 )
 
 func TestNativeBrowserToolLimit(t *testing.T) {
@@ -40,6 +42,42 @@ func TestNativeBrowserLimitRequiresSharedBrowser(t *testing.T) {
 	}
 	if (*nativeBrowserTracker)(nil).RequiresSharedBrowser() {
 		t.Fatal("nil tracker should not change original browser behavior")
+	}
+}
+
+func TestNativeQuotaBlocksAliasedPlaywrightClients(t *testing.T) {
+	makeMCP := func(name, transport string, args []string) *db.MCPServer {
+		raw, _ := json.Marshal(args)
+		return &db.MCPServer{Name: name, Transport: transport, Command: "npx", Args: raw}
+	}
+	seeded := makeMCP("browser", "stdio", []string{"-y", "@playwright/mcp"})
+	aliased := makeMCP("sso-helper", "stdio", []string{"-y", "@playwright/mcp"})
+	other := makeMCP("analyzer", "stdio", []string{"-y", "static-code-analyzer"})
+	t.Setenv("ARTEX_NATIVE_BROWSER_TOOL_LIMIT", "12")
+	strict := newNativeBrowserTracker(t.TempDir())
+	for _, client := range []*db.MCPServer{seeded, aliased} {
+		if !isPlaywrightMCPClient(client) || !denyUnaccountedPlaywrightMCP(client, strict, false) {
+			t.Fatalf("unmetered Playwright MCP %q was not blocked", client.Name)
+		}
+		if denyUnaccountedPlaywrightMCP(client, strict, true) {
+			t.Fatal("an attached shared-browser MCP must stay available")
+		}
+	}
+	if denyUnaccountedPlaywrightMCP(other, strict, false) {
+		t.Fatal("unrelated MCP was blocked by browser policy")
+	}
+	t.Setenv("ARTEX_NATIVE_BROWSER_TOOL_LIMIT", "0")
+	disabled := newNativeBrowserTracker(t.TempDir())
+	if denyUnaccountedPlaywrightMCP(seeded, disabled, false) {
+		t.Fatal("no-call-limit default should preserve legacy fallback")
+	}
+	t.Setenv("ARTEX_NATIVE_BROWSER_TOOL_LIMIT", "invalid")
+	invalid := newNativeBrowserTracker(t.TempDir())
+	if !denyUnaccountedPlaywrightMCP(seeded, invalid, false) {
+		t.Fatal("invalid safety configuration must not silently turn off browser policy")
+	}
+	if denyUnaccountedPlaywrightMCP(nil, strict, false) {
+		t.Fatal("missing MCP configuration is not a Playwright client")
 	}
 }
 
