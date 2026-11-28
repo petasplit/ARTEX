@@ -34,20 +34,20 @@ func TestBrowserCheckpointComplete(t *testing.T) {
 		t.Fatal("should refuse no authenticated evidence")
 	}
 	c.Sessions = []struct {
-		Role string `json:"role"`
+		Role  string `json:"role"`
 		State string `json:"state"`
-	}{{Role:"member", State:"authenticated"}}
+	}{{Role: "member", State: "authenticated"}}
 	c.Routes = []struct {
-		URL string `json:"url"`
-		RequiresAuth bool `json:"requires_auth"`
-		RoleVisits map[string]struct {
+		URL          string `json:"url"`
+		RequiresAuth bool   `json:"requires_auth"`
+		RoleVisits   map[string]struct {
 			Authenticated bool `json:"authenticated"`
 		} `json:"role_visits"`
 	}{{
 		URL: "https://lab.example.test/settings", RequiresAuth: true,
 		RoleVisits: map[string]struct {
 			Authenticated bool `json:"authenticated"`
-		}{"member":{Authenticated: true}},
+		}{"member": {Authenticated: true}},
 	}}
 	if err := browserCheckpointComplete(c); err != nil {
 		t.Fatal(err)
@@ -62,26 +62,34 @@ func TestBrowserCheckpointComplete(t *testing.T) {
 
 func TestAuthenticatedCoverageGoalGate(t *testing.T) {
 	base := t.TempDir()
-	goal, _ := json.Marshal(map[string]string{"text":"Complete authenticated coverage"})
+	goal, _ := json.Marshal(map[string]string{"text": "Complete authenticated coverage"})
 	if err := authenticatedCoverageGoalGate(base, 22, goal); err == nil {
 		t.Fatal("expected missing browser checkpoint")
 	}
 	d := specialistIntentDir(base, 22, 4)
-	if err := os.MkdirAll(d, 0o700); err != nil {t.Fatal(err)}
+	if err := os.MkdirAll(d, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	report := map[string]any{
-		"schema":1, "runner":"artex-playwright-python-v1",
-		"coverage_complete":true, "roles_expected":[]string{"member"},
-		"sessions":[]map[string]any{{"role":"member","state":"authenticated"}},
-		"routes":[]map[string]any{{
-			"url":"https://lab.example.test/settings",
-			"requires_auth":true,
-			"role_visits":map[string]any{"member":map[string]any{"authenticated":true}},
+		"schema": 1, "runner": "artex-playwright-python-v1",
+		"coverage_complete": true, "roles_expected": []string{"member"},
+		"sessions": []map[string]any{{"role": "member", "state": "authenticated"}},
+		"routes": []map[string]any{{
+			"url":           "https://lab.example.test/settings",
+			"requires_auth": true,
+			"role_visits":   map[string]any{"member": map[string]any{"authenticated": true}},
 		}},
-		"gaps":[]string{},
+		"gaps": []string{},
 	}
 	bytes, _ := json.Marshal(report)
-	if err := os.WriteFile(filepath.Join(d,"assessment-input.json"),bytes,0o600);err!=nil{t.Fatal(err)}
-	if err := authenticatedCoverageGoalGate(base,22,goal); err != nil{t.Fatal(err)}
-	unrelated,_ := json.Marshal(map[string]string{"text":"Find a specific vulnerability"})
-	if err := authenticatedCoverageGoalGate(base,22,unrelated);err != nil {t.Fatal(err)}
+	if err := os.WriteFile(filepath.Join(d, "assessment-input.json"), bytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := authenticatedCoverageGoalGate(base, 22, goal); err != nil {
+		t.Fatal(err)
+	}
+	unrelated, _ := json.Marshal(map[string]string{"text": "Find a specific vulnerability"})
+	if err := authenticatedCoverageGoalGate(base, 22, unrelated); err != nil {
+		t.Fatal(err)
+	}
 }
