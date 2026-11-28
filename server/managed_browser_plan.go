@@ -36,10 +36,10 @@ type managedBrowserPlan struct {
 		OTPFileEnv  string `json:"otp_file_env"`
 		SSO         *struct {
 			AllowedIDPOrigins []string `json:"allowed_idp_origins"`
-			UsernameEnv string `json:"username_env"`
-			PasswordEnv string `json:"password_env"`
-			OTPEnv      string `json:"otp_env"`
-			OTPFileEnv  string `json:"otp_file_env"`
+			UsernameEnv       string   `json:"username_env"`
+			PasswordEnv       string   `json:"password_env"`
+			OTPEnv            string   `json:"otp_env"`
+			OTPFileEnv        string   `json:"otp_file_env"`
 		} `json:"sso"`
 	} `json:"roles"`
 	SessionVault struct {
