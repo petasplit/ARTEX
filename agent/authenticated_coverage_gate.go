@@ -109,7 +109,11 @@ func browserCheckpointComplete(c browserCheckpoint) error {
 }
 
 func authenticatedCoverageGoalGate(workBase string, taskID int64, payload json.RawMessage) error {
-	if !explicitAuthenticatedCoverageGoal(payload) {
+	// Operators may require verified authenticated route coverage for every
+	// goal in a dedicated assessment task, preventing premature closures that
+	// never reached the declared test-account area.
+	if !explicitAuthenticatedCoverageGoal(payload) &&
+		os.Getenv("ARTEX_REQUIRE_AUTHENTICATED_COVERAGE") != "1" {
 		return nil
 	}
 	if workBase == "" || taskID <= 0 {
