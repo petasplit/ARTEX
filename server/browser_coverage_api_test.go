@@ -25,7 +25,7 @@ func TestReadBrowserCoverageSanitized(t *testing.T) {
 	}
 	assessment := map[string]any{
 		"schema": 1, "runner": "artex-playwright-python-v1",
-		"run_status": "finished",
+		"run_status":        "finished",
 		"generated_at_unix": time.Now().Unix(),
 		"coverage_complete": false,
 		"roles_expected":    []string{"member", "admin"},
@@ -75,7 +75,7 @@ func TestReadBrowserCoverageRequiresDistinctRolesAndVisits(t *testing.T) {
 	}
 	assessment := map[string]any{
 		"schema": 1, "runner": "artex-playwright-python-v1",
-		"run_status": "finished",
+		"run_status":        "finished",
 		"generated_at_unix": time.Now().Unix(),
 		"coverage_complete": true,
 		"roles_expected":    []string{"member", "admin"},
