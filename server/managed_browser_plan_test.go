@@ -45,33 +45,71 @@ func TestManagedBrowserTestCredentialAllowlist(t *testing.T) {
 	}
 }
 
+func TestManagedBrowserVaultDerivesDistinctTaskKeys(t *testing.T) {
+	var plan managedBrowserPlan
+	if err := json.Unmarshal([]byte(`{
+		"operator_approved_managed_browser": true,
+		"allowed_origins": ["https://lab.example.test"],
+		"roles": [{}],
+		"session_vault": {"enabled": true}
+	}`), &plan); err != nil {
+		t.Fatal(err)
+	}
+	const master = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	t.Setenv("ARTEX_BROWSER_VAULT_KEY", master)
+	env42, err := managedBrowserEnv(plan, "ws://127.0.0.1:1234/cdp/a", 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env43, err := managedBrowserEnv(plan, "ws://127.0.0.1:1234/cdp/a", 43)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vault := func(entries []string) string {
+		for _, entry := range entries {
+			if strings.HasPrefix(entry, "ARTEX_BROWSER_VAULT_KEY=") {
+				return strings.TrimPrefix(entry, "ARTEX_BROWSER_VAULT_KEY=")
+			}
+		}
+		return ""
+	}
+	if vault(env42) == "" || vault(env43) == "" || vault(env42) == vault(env43) ||
+		vault(env42) == master || vault(env43) == master {
+		t.Fatal("task-scoped derived keys must be independent of each other and the master")
+	}
+	t.Setenv("ARTEX_BROWSER_VAULT_KEY", "not-a-key")
+	if _, err := managedBrowserEnv(plan, "ws://127.0.0.1:1234/cdp/a", 42); err == nil {
+		t.Fatal("invalid master vault key should fail closed")
+	}
+}
+
 func TestManagedBrowserChildEnvironmentNoAmbientServerSecrets(t *testing.T) {
 	var plan managedBrowserPlan
 	if err := json.Unmarshal([]byte(`{
 		"operator_approved_managed_browser": true,
 		"allowed_origins":["https://lab.example.test"],
 		"roles":[{
-			"username_env":"ARTEX_TEST_USER",
-			"password_env":"ARTEX_TEST_PASSWORD",
-			"otp_env":"ARTEX_TEST_OTP"
+			"username_env":"ARTEX_TEST_T42_USER",
+			"password_env":"ARTEX_TEST_T42_PASSWORD",
+			"otp_env":"ARTEX_TEST_T42_OTP"
 		}]
 	}`), &plan); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("ARTEX_TEST_USER", "test@example.test")
-	t.Setenv("ARTEX_TEST_PASSWORD", "TEST_PRIVATE_PASSWORD")
-	t.Setenv("ARTEX_TEST_OTP", "123456")
+	t.Setenv("ARTEX_TEST_T42_USER", "test@example.test")
+	t.Setenv("ARTEX_TEST_T42_PASSWORD", "TEST_PRIVATE_PASSWORD")
+	t.Setenv("ARTEX_TEST_T42_OTP", "123456")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "DONT_INHERIT_THIS")
 	t.Setenv("ARTEX_PG_DSN", "DONT_INHERIT_THIS_EITHER")
 	const endpoint = "ws://127.0.0.1:30001/cdp/" +
 		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" +
 		"/devtools/browser"
-	env, err := managedBrowserEnv(plan, endpoint)
+	env, err := managedBrowserEnv(plan, endpoint, 42)
 	if err != nil {
 		t.Fatal(err)
 	}
 	joined := strings.Join(env, "\n")
-	for _, want := range []string{"ARTEX_TEST_USER=", "ARTEX_TEST_PASSWORD=", "ARTEX_TEST_OTP="} {
+	for _, want := range []string{"ARTEX_TEST_T42_USER=", "ARTEX_TEST_T42_PASSWORD=", "ARTEX_TEST_T42_OTP="} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("missing explicitly approved test credential %s", want)
 		}
@@ -84,8 +122,8 @@ func TestManagedBrowserChildEnvironmentNoAmbientServerSecrets(t *testing.T) {
 	if !strings.Contains(joined, "ARTEX_BROWSER_MANAGED_CDP_ENDPOINT=") {
 		t.Fatal("managed endpoint absent")
 	}
-	plan.Roles[0].PasswordEnv = "PRIVATE_TOKEN"
-	if _, err := managedBrowserEnv(plan, endpoint); err == nil {
+	plan.Roles[0].PasswordEnv = "ARTEX_TEST_T43_PASSWORD"
+	if _, err := managedBrowserEnv(plan, endpoint, 42); err == nil {
 		t.Fatal("unapproved secret variable accepted")
 	}
 }
