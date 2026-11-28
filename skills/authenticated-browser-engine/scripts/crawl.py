@@ -17,6 +17,7 @@ from model import MAX_LINKS_PER_PAGE, canonical, new_ledger, validate_plan
 from session_vault import SessionVaultError, store, restore, discard
 from sso_popup import popup_sso_login
 from progress import ProgressRecorder
+from managed_cdp import connect_managed, managed_cdp_endpoint
 
 
 def _secret(role: dict, field: str) -> str:
@@ -184,7 +185,7 @@ def _try_restore_session(page, role: dict, ledger, config: dict,
         return False
 
 
-def run(plan: dict, progress: ProgressRecorder | None = None) -> dict:
+def run(plan: dict, progress: ProgressRecorder | None = None, *, managed: bool = False) -> dict:
     config = validate_plan(plan)
     ledger = new_ledger(config)
 
@@ -216,7 +217,9 @@ def run(plan: dict, progress: ProgressRecorder | None = None) -> dict:
     vault_dir = Path(vault_config["directory"]) if use_vault else None
 
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True)
+        # A managed run can only attach through the ARTEX server-issued
+        # loopback CDP proxy. It never launches a competing Chromium.
+        browser = connect_managed(playwright) if managed else playwright.chromium.launch(headless=True)
         try:
             for role in config["roles"]:
                 name = role["id"]
@@ -335,17 +338,20 @@ def main() -> None:
     parser.add_argument("--plan", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--validate-only", action="store_true")
+    parser.add_argument("--managed", action="store_true", help="attach using server-issued ARTEX CDP proxy")
     args = parser.parse_args()
     if args.plan.stat().st_size > (1 << 20):
         parser.error("plan file too large")
     plan = json.loads(args.plan.read_text(encoding="utf-8"))
     if args.validate_only:
         options = validate_plan(plan)
+        if args.managed:
+            managed_cdp_endpoint()
         print(json.dumps({"valid": True, "roles": len(options["roles"]),
-                          "request_budget": options["max_requests"]}))
+                          "request_budget": options["max_requests"], "managed": args.managed}))
         return
     try:
-        report = run(plan, ProgressRecorder(args.out.with_name("browser-progress.json")))
+        report = run(plan, ProgressRecorder(args.out.with_name("browser-progress.json")), managed=args.managed)
     except RuntimeError as e:
         # Do not expose secrets or browser page contents in error output.
         parser.error(str(e))
