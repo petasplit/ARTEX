@@ -11,5 +11,8 @@ func authenticatedBrowserGuide() string {
 		"- First run the engine in --validate-only mode. Use the existing guarded Bash tool to launch the browser runner, not a raw unmanaged network subprocess. Preserve ARTEX's current scope and request constraints.\n" +
 		"- Each role gets a fresh browser context. A successful login marker is not enough: visit declared protected routes and record each role's navigation in assessment-input.json in this intent's work directory.\n" +
 		"- Do not evade CAPTCHA, an IdP block, hardware passkeys, or MFA. If no operator-controlled OTP is available, record the blocker; do not report that the authenticated section was tested.\n" +
-		"- After saving the assessment, the offline specialists may evaluate it if ARTEX_SPECIALIST_REVIEW=1. The planner must act on outstanding role-by-route gaps. A coverage checkpoint is not an absence-of-vulnerability verdict.\n"
+		"- Approved multi-step test login forms use login_flow for username-next-password and operator-managed OTP; a successful login must still be verified by an app-side authenticated marker.\n" +
+		"- When the shared HTTP-request ledger is enabled, each participating Go/Python network request reserves task budget. Never evade quotas by spawning native MCP browser or arbitrary network subprocesses; unmediated egress must be separately blocked.\n" +
+		"- After saving assessment-input.json, ARTEX_SPECIALIST_REVIEW=1 automatically runs the coordinated 16-specialist offline pipeline and reconciles any local mutation-manifest.json and response-observations.json. Act on outstanding role-by-route gaps.\n" +
+		"- An operator may require authenticated coverage for all goals with ARTEX_REQUIRE_AUTHENTICATED_COVERAGE=1. An incomplete/blocked login must not become a no-vulnerabilities conclusion; a coverage checkpoint is not an absence-of-vulnerability verdict.\n"
 }
