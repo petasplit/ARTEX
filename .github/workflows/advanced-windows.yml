@@ -25,8 +25,41 @@ jobs:
           cache: true
       - name: Test adaptive payload engine
         run: python3 -m unittest discover -s skills/adaptive-payload-engine/tests -p 'test_*.py' -v
-      - name: Go unit tests for new agent guidance
-        run: go test ./agent -run '^TestAdaptiveTestingGuide$' -count=1
+      - name: Specialist and mutation engine tests
+        run: |
+          python3 -m unittest discover -s skills/specialist-review-suite/tests -p 'test_*.py' -v
+          python3 -m unittest discover -s skills/local-tool-harness/tests -p 'test_*.py' -v
+      - name: Go unit tests for agent integration
+        run: go test ./agent -run '^Test(AdaptiveTestingGuide|OfflineSpecialistReview|SpecialistReviewRequiresOptIn)
+      - name: Frontend static export
+        working-directory: web
+        run: |
+          npm ci
+          npm run build:static
+      - name: Assemble Windows amd64 EXE with embedded frontend
+        env:
+          ARTEX_SKIP_FRONTEND: "1"
+          ARTEX_SKIP_NPM_CI: "1"
+          ARTEX_BUILD_VERSION: "adaptive-dev"
+          ARTEX_PACKAGE: "1"
+          ARTEX_PACKAGE_DIR: "dist"
+          ARTEX_COMPRESS: "0"
+        run: |
+          mkdir -p server/webui/dist
+          cp -a web/out/. server/webui/dist/
+          ./build.sh --target windows/amd64
+      - name: Display Windows build archive
+        run: |
+          ls -lh dist/*.zip
+          sha256sum dist/*.zip > dist/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: artex-windows-amd64-adaptive
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS
+          retention-days: 14
+ -count=1
       - name: Frontend static export
         working-directory: web
         run: |
