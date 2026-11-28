@@ -32,6 +32,13 @@ TOOLS = {
     "hadolint": ("hadolint", "Dockerfile"),
     "shellcheck": ("shellcheck", "-S", "warning"),
     "markdownlint": ("markdownlint", "."),
+    "ruff-format": ("ruff", "format", "--check", "."),
+    "actionlint": ("actionlint", "-color=false"),
+    "staticcheck": ("staticcheck", "./..."),
+    "vulture": ("vulture", ".", "--min-confidence", "85"),
+    "radon-complexity": ("radon", "cc", "-s", "-a", "."),
+    "pyright": ("pyright", "--outputjson"),
+    "pytest": ("pytest", "-q", "--disable-warnings", "--maxfail=1"),
 }
 MAX_STDIO = 128 << 10
 
