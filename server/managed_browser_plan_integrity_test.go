@@ -17,9 +17,9 @@ func TestManagedBrowserApprovedPlanDigestBindsAllFields(t *testing.T) {
 		t.Fatal("approved plan rejected", err)
 	}
 	for name, altered := range map[string][]byte{
-		"signup_switched_on": []byte(strings.ReplaceAll(string(original), `"enabled":false`, `"enabled":true`)),
-		"selector_or_identity": []byte(strings.ReplaceAll(string(original), "member", "admin")),
-		"added_origin": []byte(strings.ReplaceAll(string(original), "lab.example.test", "other.example.test")),
+		"signup_switched_on":    []byte(strings.ReplaceAll(string(original), `"enabled":false`, `"enabled":true`)),
+		"selector_or_identity":  []byte(strings.ReplaceAll(string(original), "member", "admin")),
+		"added_origin":          []byte(strings.ReplaceAll(string(original), "lab.example.test", "other.example.test")),
 		"whitespace_difference": append(append([]byte(nil), original...), '\n'),
 	} {
 		if _, err := approvedManagedPlanDigest(altered, approved); err == nil {
