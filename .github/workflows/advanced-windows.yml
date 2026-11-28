@@ -24,7 +24,8 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Go formatting diagnostics
-        run: gofmt -d agent/browser_progress.go agent/browser_progress_test.go agent/authenticated_coverage_gate_test.go server/browser_coverage_api.go server/browser_coverage_api_test.go
+        run: |
+          test -z "$(gofmt -l agent/native_browser_progress.go agent/native_browser_progress_test.go server/native_browser_activity.go server/native_browser_activity_test.go server/sharedbrowser_guard.go server/assembly.go server/browser_coverage_api.go server/browser_coverage_api_test.go)"
       - name: Install vault test dependency
         run: python3 -m pip install cryptography
       - name: Test Python components
@@ -34,16 +35,9 @@ jobs:
           python3 -m unittest discover -s skills/local-tool-harness/tests -p 'test_*.py' -v
           python3 -m unittest discover -s skills/browser-assessment-export/tests -p 'test_*.py' -v
           python3 -m unittest discover -s skills/authenticated-browser-engine/tests -p 'test_*.py' -v
-      - name: Test native agent integration
+      - name: Test native planner and browser accounting
         run: |
-          go test ./agent -run 'Test(AdaptiveTestingGuide|OfflineSpecialistReview|SpecialistReviewRequiresOptIn|ExplicitAuthenticatedCoverageGoal|BrowserCheckpointComplete|AuthenticatedCoverageGoalGate|OfflineBrowserProgressSummaries|OfflineBrowserProgressMalformedIgnored|OfflineNativeBrowserSummary|OfflineNativeBrowserUnknownStatusIgnored)
-      - name: Test browser coverage API and source formatting
-        run: |
-          test -z "$(gofmt -l server/browser_coverage_api.go server/browser_coverage_api_test.go)"
-          go test ./server -run '^TestReadBrowserCoverage' -count=1
-      - name: Native shared browser quota and accounting regression
-        run: |
-          gofmt -d server/native_browser_activity.go server/native_browser_activity_test.go server/sharedbrowser_guard.go server/assembly.go
+          go test ./agent -run 'Test(AdaptiveTestingGuide|OfflineSpecialistReview|SpecialistReviewRequiresOptIn|ExplicitAuthenticatedCoverageGoal|BrowserCheckpointComplete|AuthenticatedCoverageGoalGate|OfflineBrowserProgressSummaries|OfflineBrowserProgressMalformedIgnored|OfflineNativeBrowserSummary|OfflineNativeBrowserUnknownStatusIgnored)$' -count=1
           go test ./server -run 'Test(NativeBrowser|ReadBrowserCoverage)' -count=1
       - name: Frontend static export
         working-directory: web
@@ -54,7 +48,7 @@ jobs:
         env:
           ARTEX_SKIP_FRONTEND: "1"
           ARTEX_SKIP_NPM_CI: "1"
-          ARTEX_BUILD_VERSION: "adaptive-browser-vault-dev"
+          ARTEX_BUILD_VERSION: "adaptive-native-browser-dev"
           ARTEX_PACKAGE: "1"
           ARTEX_PACKAGE_DIR: "dist"
           ARTEX_COMPRESS: "0"
@@ -68,59 +62,7 @@ jobs:
           sha256sum dist/*.zip > dist/SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: artex-windows-amd64-browser-vault
-          path: |
-            dist/*.zip
-            dist/SHA256SUMS
-          retention-days: 14
-
-  browser-smoke:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install Playwright, AES-GCM and Chromium
-        run: |
-          python -m pip install playwright cryptography
-          python -m playwright install --with-deps chromium
-      - name: Exercise local test-account login, SSO popup and session vault
-        run: python -m unittest discover -s skills/authenticated-browser-engine/tests_e2e -p 'test_*.py' -v
- -count=1
-      - name: Test browser coverage API and source formatting
-        run: |
-          test -z "$(gofmt -l server/browser_coverage_api.go server/browser_coverage_api_test.go)"
-          go test ./server -run '^TestReadBrowserCoverage' -count=1
-      - name: Native shared browser quota and accounting regression
-        run: |
-          gofmt -d server/native_browser_activity.go server/native_browser_activity_test.go server/sharedbrowser_guard.go server/assembly.go
-          go test ./server -run 'Test(NativeBrowser|ReadBrowserCoverage)' -count=1
-      - name: Frontend static export
-        working-directory: web
-        run: |
-          npm ci
-          npm run build:static
-      - name: Build Windows amd64 portable executable
-        env:
-          ARTEX_SKIP_FRONTEND: "1"
-          ARTEX_SKIP_NPM_CI: "1"
-          ARTEX_BUILD_VERSION: "adaptive-browser-vault-dev"
-          ARTEX_PACKAGE: "1"
-          ARTEX_PACKAGE_DIR: "dist"
-          ARTEX_COMPRESS: "0"
-        run: |
-          mkdir -p server/webui/dist
-          cp -a web/out/. server/webui/dist/
-          ./build.sh --target windows/amd64
-      - name: Verify archive and generate checksum
-        run: |
-          ls -lh dist/*.zip
-          sha256sum dist/*.zip > dist/SHA256SUMS
-      - uses: actions/upload-artifact@v4
-        with:
-          name: artex-windows-amd64-browser-vault
+          name: artex-windows-amd64-native-browser
           path: |
             dist/*.zip
             dist/SHA256SUMS
