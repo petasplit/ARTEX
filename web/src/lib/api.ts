@@ -488,6 +488,7 @@ export const api = {
         requests: number;
         routes_discovered: number;
         routes_visited: number;
+        api_endpoints_observed: number; // passive authenticated XHR/fetch inventory, not tested authorization
         expected_roles: number;
         authenticated_roles: number;
         outstanding_gaps: number;
