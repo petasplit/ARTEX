@@ -104,13 +104,23 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 				// The browser MCP drives the shared browser the operator can watch and
 				// take over, instead of a private headless one (sharedbrowser.go).
 				dial, shared := m, false
-				if browser != nil && isSharedBrowserMCP(m) {
+				isBrowserMCP := isSharedBrowserMCP(m)
+				if browser != nil && isBrowserMCP {
 					var revoke func()
 					dial, shared, revoke = prepareSharedBrowserMCP(ctx, browser, m, browserRunInfo, browserHolder)
 					if revoke != nil {
 						browserRevokes = append(browserRevokes, revoke)
 					}
 					usedSharedBrowser = usedSharedBrowser || shared
+				}
+				// An operator-configured native browser budget applies only to
+				// ARTEX's server-owned shared Chromium. Do not launch a private
+				// playwright-mcp when the shared browser is off or failed to start:
+				// that would bypass the browser MCP call ledger entirely.
+				if isBrowserMCP && browserTracker.RequiresSharedBrowser() && !shared {
+					log.Printf("[browser] shared browser required by ARTEX_NATIVE_BROWSER_TOOL_LIMIT; private browser fallback denied")
+					_ = pg.UpdateMCPHealth(m.ID, false, "native browser quota requires server-managed shared browser")
+					continue
 				}
 				cl, err := connectMCP(ctx, dial, priv)
 				if err != nil {
