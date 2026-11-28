@@ -23,6 +23,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Go formatting diagnostics (new browser guard)
+        run: gofmt -d agent/authenticated_coverage_gate.go agent/authenticated_coverage_gate_test.go || true
       - name: Test Python components
         run: |
           python3 -m unittest discover -s skills/adaptive-payload-engine/tests -p 'test_*.py' -v
