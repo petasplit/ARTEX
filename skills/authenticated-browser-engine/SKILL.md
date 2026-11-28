@@ -113,6 +113,8 @@ this mode. Only exact loopback ARTEX proxy endpoints are accepted.
 \`\`\`text
 ARTEX_SHARED_BROWSER=true
 ARTEX_MANAGED_BROWSER_TASK_IDS=42,43
+ARTEX_MANAGED_BROWSER_ORIGINS_T42=https://app.example.test,https://idp.lab.example.test
+ARTEX_MANAGED_BROWSER_ORIGINS_T43=https://another-lab.example.test
 \`\`\`
 
 Only tasks whose numeric IDs appear in the server's own environment may use the
@@ -120,6 +122,15 @@ host tool \`run_managed_browser_plan\`. A worker cannot self-authorize by writin
 a JSON file. The separate native target-approval gate is **not yet wired**
 through this Python path: when it is enabled, the tool fails closed and directs
 the worker to ARTEX's existing gated browser MCP instead.
+
+**Mandatory independent origin policy:** In addition to the task-ID opt-in,
+configure `ARTEX_MANAGED_BROWSER_ORIGINS_T<task-id>` in the ARTEX server
+environment, listing every approved exact HTTP(S) origin separated by commas.
+All application origins in the worker-writable plan and all declared popup
+SSO IdP origins must be listed. Undeclared origins, wildcards, userinfo,
+ambiguous ports and paths are rejected before the browser lease starts.
+This is a managed-runner guard, not a universal network firewall, and it does
+not replace native DNS/IP target pin approval.
 
 When using the managed runner's encrypted session vault, the plan's
 \`session_vault.directory\` must be \`browser-vault\` (a relative directory
