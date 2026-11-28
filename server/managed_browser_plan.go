@@ -1,0 +1,266 @@
+package server
+
+// Operator-opted browser-plan tool. The ARTEX server owns the task-scoped
+// Chromium, authenticated CDP proxy, lease, revocable token and subprocess.
+// This is NOT a platform-wide request quota. Native target-gated tasks are
+// refused until origin pin approval is integrated with this browser path.
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Autumn-27/artex/agent"
+	actool "github.com/Autumn-27/norma/tool"
+)
+
+const managedBrowserTaskEnv = "ARTEX_MANAGED_BROWSER_TASK_IDS"
+const managedBrowserRunTimeout = 120 * time.Second
+
+type managedBrowserPlan struct {
+	OperatorApproved bool     `json:"operator_approved_managed_browser"`
+	AllowedOrigins   []string `json:"allowed_origins"`
+	Roles []struct {
+		UsernameEnv string `json:"username_env"`
+		PasswordEnv string `json:"password_env"`
+		OTPEnv string `json:"otp_env"`
+		OTPFileEnv string `json:"otp_file_env"`
+		SSO *struct {
+			UsernameEnv string `json:"username_env"`
+			PasswordEnv string `json:"password_env"`
+			OTPEnv string `json:"otp_env"`
+			OTPFileEnv string `json:"otp_file_env"`
+		} `json:"sso"`
+	} `json:"roles"`
+	SessionVault struct {
+		Enabled bool `json:"enabled"`
+	} `json:"session_vault"`
+}
+
+func allowManagedBrowserTask(raw string, taskID int64) bool {
+	if taskID <= 0 || len(raw) > 4096 {
+		return false
+	}
+	needle := strconv.FormatInt(taskID, 10)
+	for _, item := range strings.Split(raw, ",") {
+		if strings.TrimSpace(item) == needle {
+			return true
+		}
+	}
+	return false
+}
+
+func validManagedTestCredential(name string) bool {
+	if !strings.HasPrefix(name, "ARTEX_TEST_") ||
+		len(name) <= len("ARTEX_TEST_") || len(name) > 75 {
+		return false
+	}
+	for _, ch := range name[len("ARTEX_TEST_"):] {
+		if (ch < 'A' || ch > 'Z') && (ch < '0' || ch > '9') && ch != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+// No arbitrary environment inherited. Only selected OS/runtime paths and
+// the exact operator-declared test credential names enter the Python child.
+func managedBrowserEnv(plan managedBrowserPlan, endpoint string) ([]string, error) {
+	if !plan.OperatorApproved || len(plan.AllowedOrigins) == 0 ||
+		len(plan.AllowedOrigins) > 16 || len(plan.Roles) == 0 || len(plan.Roles) > 6 {
+		return nil, errors.New("browser_plan_not_operator_approved")
+	}
+	names := map[string]bool{}
+	for _, k := range []string{"PATH", "SYSTEMROOT", "WINDIR", "HOME", "USERPROFILE",
+		"APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL",
+		"PLAYWRIGHT_BROWSERS_PATH", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE",
+		"NODE_EXTRA_CA_CERTS"} {
+		names[k] = true
+	}
+	for _, role := range plan.Roles {
+		refs := []string{role.UsernameEnv, role.PasswordEnv, role.OTPEnv, role.OTPFileEnv}
+		if role.SSO != nil {
+			refs = append(refs, role.SSO.UsernameEnv, role.SSO.PasswordEnv,
+				role.SSO.OTPEnv, role.SSO.OTPFileEnv)
+		}
+		for _, key := range refs {
+			if key == "" {
+				continue
+			}
+			if !validManagedTestCredential(key) {
+				return nil, errors.New("unapproved_test_credential_name")
+			}
+			names[key] = true
+		}
+	}
+	if plan.SessionVault.Enabled {
+		names["ARTEX_BROWSER_VAULT_KEY"] = true
+	}
+	out := []string{}
+	for _, entry := range os.Environ() {
+		key, val, ok := strings.Cut(entry, "=")
+		if ok && names[key] && len(val) <= 4096 {
+			out = append(out, entry)
+		}
+	}
+	out = append(out, "ARTEX_BROWSER_MANAGED_CDP_ENDPOINT="+endpoint,
+		"PYTHONNOUSERSITE=1", "PYTHONDONTWRITEBYTECODE=1")
+	return out, nil
+}
+
+func managedBrowserPython() (string, []string) {
+	if runtime.GOOS == "windows" {
+		if py, err := exec.LookPath("py.exe"); err == nil {
+			return py, []string{"-3"}
+		}
+	}
+	for _, name := range []string{"python3", "python"} {
+		if py, err := exec.LookPath(name); err == nil {
+			return py, nil
+		}
+	}
+	return "", nil
+}
+
+func boundedManagedFile(path string, max int64) bool {
+	st, err := os.Lstat(path)
+	return err == nil && st.Mode().IsRegular() &&
+		st.Size() > 2 && st.Size() <= max && st.Mode()&os.ModeSymlink == 0
+}
+
+func (s *Server) toolRunManagedBrowserPlan() actool.CoreTool {
+	return wrTool("run_managed_browser_plan",
+		"Validate or run the fixed task/intent browser-plan.json through the ARTEX server-owned shared Chromium. "+
+			"Requires ARTEX_MANAGED_BROWSER_TASK_IDS to include the numeric task, operator approval in the plan, and shared browser enabled. "+
+			"Use only declared test accounts and in-scope origins. This runner refuses tasks whose separate target approval gate is enabled; "+
+			"it cannot bypass CAPTCHA or hardware MFA. No CDP token or script path is accepted from the agent.",
+		objSchema(map[string]any{
+			"mode": strParam("validate or run"),
+		}, "mode"),
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+			var cmdArgs struct {
+				Mode string `json:"mode"`
+			}
+			if json.Unmarshal(in, &cmdArgs) != nil ||
+				(cmdArgs.Mode != "validate" && cmdArgs.Mode != "run") {
+				return actool.Errorf("mode must be validate or run"), nil
+			}
+			ri := agent.RunInfoFrom(ctx)
+			if ri.TaskID <= 0 || ri.IntentID <= 0 ||
+				!allowManagedBrowserTask(os.Getenv(managedBrowserTaskEnv), ri.TaskID) {
+				return actool.Errorf("operator authorization for this task is required"), nil
+			}
+			task, ok := s.m.Task(strconv.FormatInt(ri.TaskID, 10))
+			if !ok || task == nil || s.browser == nil {
+				return actool.Errorf("managed shared browser or task unavailable"), nil
+			}
+			if task.targetGate.Load() {
+				return actool.Errorf("native target approval gate is enabled; this browser runner cannot bypass target pins"), nil
+			}
+			dir := filepath.Join(s.m.dir, "tasks", strconv.FormatInt(ri.TaskID, 10),
+				"i"+strconv.FormatInt(ri.IntentID, 10))
+			planPath := filepath.Join(dir, "browser-plan.json")
+			script := filepath.Join(s.skillDir, "authenticated-browser-engine", "scripts", "crawl.py")
+			if !boundedManagedFile(planPath, 1<<20) || !boundedManagedFile(script, 1<<20) {
+				return actool.Errorf("fixed browser plan or packaged runner is unavailable"), nil
+			}
+			content, err := os.ReadFile(planPath)
+			if err != nil {
+				return actool.Errorf("browser plan unreadable"), nil
+			}
+			var plan managedBrowserPlan
+			if json.Unmarshal(content, &plan) != nil || !plan.OperatorApproved {
+				return actool.Errorf("managed browser plan is not operator-approved"), nil
+			}
+			python, prefix := managedBrowserPython()
+			if python == "" {
+				return actool.Errorf("Python with Playwright is required"), nil
+			}
+			var proxy, ca string
+			foundMCP := false
+			if s.m.pg != nil {
+				list, e := s.m.pg.ListMCP()
+				if e == nil {
+					for _, m := range list {
+						if isSharedBrowserMCP(m) {
+							proxy, ca = browserMCPProxy(jsonStrSlice(m.Args), jsonStrMap(m.Env))
+							foundMCP = true
+							break
+						}
+					}
+				}
+			}
+			if !foundMCP {
+				return actool.Errorf("ARTEX shared browser MCP configuration missing"), nil
+			}
+			holder, label := browserRunHolder(ri, "worker")
+			runCtx, cancel := context.WithTimeout(ctx, managedBrowserRunTimeout)
+			defer cancel()
+			if s.browser.Ensure(runCtx, browserProfileScope(ri), proxy, ca, holder) != nil {
+				return actool.Errorf("shared browser unavailable or held by another run"), nil
+			}
+			if s.browser.AgentGate(runCtx, holder, label, "browser_navigate") != "" {
+				return actool.Errorf("shared browser requires operator handoff or is busy"), nil
+			}
+			endpoint, revoke, e := s.browser.IssueMCPEndpoint(holder)
+			if e != nil {
+				return actool.Errorf("managed browser CDP connection unavailable"), nil
+			}
+			defer revoke()
+			defer s.browser.AgentDone(holder)
+			environment, e := managedBrowserEnv(plan, endpoint)
+			if e != nil {
+				return actool.Errorf("managed browser credential policy invalid"), nil
+			}
+			argv := append(append([]string{}, prefix...), script,
+				"--plan", planPath, "--out", filepath.Join(dir, "assessment-input.json"), "--managed")
+			if cmdArgs.Mode == "validate" {
+				argv = append(argv, "--validate-only")
+			}
+			command := exec.CommandContext(runCtx, python, argv...)
+			command.Dir = dir
+			command.Env = environment
+			applyExecCredential(command, s.execPriv)
+			// Never echo subprocess stderr/stdout: it may contain private page
+			// details or the ephemeral CDP bearer token.
+			if command.Run() != nil {
+				return actool.Errorf("managed browser failed or needs an operator; inspect private browser progress"), nil
+			}
+			if cmdArgs.Mode == "validate" {
+				return actool.Text("Managed browser plan validated without navigating"), nil
+			}
+			report := readBrowserCoverage(s.m.dir, strconv.FormatInt(ri.TaskID, 10))
+			for _, item := range report.Intents {
+				if item.IntentID == ri.IntentID {
+					return jsonResult(map[string]any{
+						"intent_id": ri.IntentID,
+						"coverage_complete": item.CoverageComplete,
+						"routes_discovered": item.RoutesDiscovered,
+						"routes_visited": item.RoutesVisited,
+						"expected_roles": item.ExpectedRoles,
+						"authenticated_roles": item.AuthenticatedRoles,
+						"outstanding_gaps": item.OutstandingGaps,
+						"browser_http_requests": item.Requests,
+						"note": "Navigation evidence only, not a vulnerability finding",
+					})
+				}
+			}
+			return actool.Text("Browser run finished, but no validated assessment output was found"), nil
+		})
+}
+
+func (s *Server) seedManagedBrowserPlanTool() {
+	if strings.TrimSpace(os.Getenv(managedBrowserTaskEnv)) == "" || s.m.pg == nil {
+		return
+	}
+	tool := s.toolRunManagedBrowserPlan()
+	schema, _ := json.Marshal(tool.InputSchema())
+	agents, _ := json.Marshal([]string{"worker"})
+	_ = s.m.pg.SeedTool(tool.Name(), tool.Description(), schema, agents)
+}
