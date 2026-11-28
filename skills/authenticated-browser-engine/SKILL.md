@@ -252,3 +252,11 @@ checkpoint but not the final navigation. The engine may revisit already seen
 pages on the next run; this is deliberate to avoid claiming that historical
 visits prove current authentication. The request count is cumulative only
 within the same resumed intent and not an ARTEX-wide HTTP-request quota.
+
+## Optional multi-page login sequence
+
+For a test provider whose login requires username → Next → password → Sign in, set `operator_approved_login_flow: true` on the role and supply at most ten `login_flow` steps with only `fill_username`, `fill_password`, `fill_otp`, `click`, and `wait_visible`, each with a fixed CSS selector. No arbitrary code, URL navigation, email content, secrets in the plan or challenge bypass is supported. Login success is still accepted only after the declared app-side authenticated selector is observed. The entire plan is pinned by the operator's SHA-256 in managed mode.
+
+## Shared cross-process HTTP request reservations
+
+If enabled in ARTEX server environment, `ARTEX_NETWORK_QUOTA_DB` must be an absolute SQLite file path in an existing operator-controlled directory, and `ARTEX_NETWORK_QUOTA_LIMIT` is the numeric per-task ceiling (1–10,000,000). The server passes these along with the numeric task ID to the managed runner. Each browser route request reserves one unit atomically before forwarding; unavailable or exhausted ledgers deny the request. Native browser MCP is disabled under this mode because a single MCP action can generate multiple unaccounted requests. This does **not** enforce universal quotas on arbitrary Bash programs, scanners, raw sockets or tools ignoring the managed gateway. Use an OS egress firewall and verified proxy enforcement for such a claim.
