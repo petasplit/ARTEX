@@ -29,6 +29,23 @@ func isSharedBrowserMCP(m *db.MCPServer) bool {
 	return strings.Contains(line, "playwright-mcp") || strings.Contains(line, "@playwright/mcp")
 }
 
+// isPlaywrightMCPClient recognizes browser-driving MCP processes even when
+// an operator assigned an alias instead of ARTEX's seeded "browser" name.
+// Native shared-browser accounting only wraps the seeded browser; when its
+// strict call limit is enabled, alternate private Playwright MCPs must not
+// silently escape the budget.
+func isPlaywrightMCPClient(m *db.MCPServer) bool {
+	if m == nil || m.Transport != "stdio" {
+		return false
+	}
+	line := strings.ToLower(m.Command + " " + strings.Join(jsonStrSlice(m.Args), " "))
+	return strings.Contains(line, "playwright-mcp") || strings.Contains(line, "@playwright/mcp")
+}
+
+func denyUnaccountedPlaywrightMCP(m *db.MCPServer, tracker *nativeBrowserTracker, shared bool) bool {
+	return !shared && tracker.RequiresSharedBrowser() && isPlaywrightMCPClient(m)
+}
+
 // browserMCPProxy reads the proxy that syncBrowserMCPProxy put on the row, and
 // the recording proxy CA PEM path (NODE_EXTRA_CA_CERTS) when capture is on.
 // Chromium trusts only that CA's SPKI pin (--ignore-certificate-errors-spki-list)
