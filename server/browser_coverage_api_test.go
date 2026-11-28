@@ -1,0 +1,87 @@
+package server
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestReadBrowserCoverageSanitized(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "tasks", "55", "i7")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	progress := map[string]any{
+		"schema": 1, "state": "running",
+		"events": []map[string]any{{
+			"stage": "route_visited", "requests": 19,
+			"routes_discovered": 4, "routes_visited": 2,
+			"secret": "MUST_NOT_LEAK",
+		}},
+	}
+	assessment := map[string]any{
+		"schema": 1, "runner": "artex-playwright-python-v1",
+		"generated_at_unix": time.Now().Unix(),
+		"coverage_complete": false,
+		"roles_expected": []string{"member", "admin"},
+		"sessions": []map[string]any{
+			{"role": "member", "state": "authenticated"},
+			{"role": "admin", "state": "blocked", "blocker": "mfa"},
+		},
+		"routes": []map[string]any{{"url": "https://private.example/settings?session=secret"}},
+		"gaps": []map[string]any{{"kind": "route_unvisited", "url": "secret"}},
+		"cookie": "MUST_NOT_LEAK",
+	}
+	for name, payload := range map[string]any{
+		"browser-progress.json": progress,
+		"assessment-input.json": assessment,
+	} {
+		data, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := readBrowserCoverage(base, "55")
+	if !got.Available || len(got.Intents) != 1 {
+		t.Fatalf("missing progress: %+v", got)
+	}
+	item := got.Intents[0]
+	if item.Stage != "route_visited" || item.Requests != 19 ||
+		item.AuthenticatedRoles != 1 || item.ExpectedRoles != 2 ||
+		item.OutstandingGaps != 1 || item.CoverageComplete {
+		t.Fatalf("unexpected sanitized view: %+v", item)
+	}
+	encoded, _ := json.Marshal(got)
+	for _, secret := range []string{"MUST_NOT_LEAK", "secret", "private.example"} {
+		if strings.Contains(string(encoded), secret) {
+			t.Fatal("private data leaked to task view")
+		}
+	}
+}
+
+func TestReadBrowserCoverageNoTaskOrSymlink(t *testing.T) {
+	base := t.TempDir()
+	if got := readBrowserCoverage(base, "../../etc"); got.Available {
+		t.Fatal("invalid task path should fail closed")
+	}
+	dir := filepath.Join(base, "tasks", "78", "i9")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(base, "secrets.json")
+	if err := os.WriteFile(target, []byte("{\"schema\":1}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "assessment-input.json")); err == nil {
+		if got := readBrowserCoverage(base, "78"); got.Available {
+			t.Fatal("symlinked browser report must be refused")
+		}
+	}
+}
