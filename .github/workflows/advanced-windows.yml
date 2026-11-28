@@ -24,7 +24,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Go formatting diagnostics
-        run: gofmt -d agent/browser_progress.go agent/browser_progress_test.go
+        run: gofmt -d agent/browser_progress.go agent/browser_progress_test.go agent/authenticated_coverage_gate_test.go server/browser_coverage_api.go server/browser_coverage_api_test.go
       - name: Install vault test dependency
         run: python3 -m pip install cryptography
       - name: Test Python components
