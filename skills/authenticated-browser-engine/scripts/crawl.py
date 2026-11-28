@@ -21,6 +21,7 @@ from progress import ProgressRecorder
 from managed_cdp import connect_managed, managed_cdp_endpoint
 from checkpoint import plan_digest, incomplete_inventory
 from plan_integrity import APPROVED_PLAN_ENV, verify_approved_plan
+from auth_flow import login_steps
 
 
 def _secret(role: dict, field: str) -> str:
@@ -99,19 +100,26 @@ def _login(page, role: dict, ledger, base: str, timeout_ms: int) -> bool:
         if _visible(page, role.get("captcha_selector", ""), 500):
             ledger.mark_session(name, "blocked", "captcha_requires_operator")
             return False
-        page.locator(role["username_selector"]).first.fill(email, timeout=timeout_ms)
-        page.locator(role["password_selector"]).first.fill(password, timeout=timeout_ms)
-        page.locator(role["submit_selector"]).first.click(timeout=timeout_ms)
-        otp_selector = role.get("otp_selector", "")
-        if otp_selector and _visible(page, otp_selector, 1800):
-            code = _otp_code(role)
-            if not code:
-                ledger.mark_session(name, "blocked", "otp_requires_operator")
+        if role.get("login_flow"):
+            blocker = login_steps(page, role, role["login_flow"], _secret,
+                                  _otp_code, _visible, timeout_ms)
+            if blocker:
+                ledger.mark_session(name, "blocked", blocker)
                 return False
-            page.locator(otp_selector).first.fill(code, timeout=timeout_ms)
-            otp_submit = role.get("otp_submit_selector")
-            if otp_submit:
-                page.locator(otp_submit).first.click(timeout=timeout_ms)
+        else:
+            page.locator(role["username_selector"]).first.fill(email, timeout=timeout_ms)
+            page.locator(role["password_selector"]).first.fill(password, timeout=timeout_ms)
+            page.locator(role["submit_selector"]).first.click(timeout=timeout_ms)
+            otp_selector = role.get("otp_selector", "")
+            if otp_selector and _visible(page, otp_selector, 1800):
+                code = _otp_code(role)
+                if not code:
+                    ledger.mark_session(name, "blocked", "otp_requires_operator")
+                    return False
+                page.locator(otp_selector).first.fill(code, timeout=timeout_ms)
+                otp_submit = role.get("otp_submit_selector")
+                if otp_submit:
+                    page.locator(otp_submit).first.click(timeout=timeout_ms)
         if not _visible(page, role["authenticated_selector"], timeout_ms):
             ledger.mark_session(name, "blocked", "authenticated_marker_not_verified")
             return False
