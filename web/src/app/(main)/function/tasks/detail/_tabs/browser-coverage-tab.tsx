@@ -22,6 +22,7 @@ const STAGES: Record<string, string> = {
   route_visited: "Exploring authenticated routes",
   role_completed: "Role exploration completed",
   run_finished: "Browser run finished",
+  run_interrupted: "Browser run interrupted; resume requires new authentication verification",
   not_started: "No progress evidence",
 };
 
