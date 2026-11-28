@@ -55,6 +55,14 @@ func nativeBrowserLimit(raw string) (int, error) {
 	return n, nil
 }
 
+// RequiresSharedBrowser reports whether the operator explicitly requires
+// native browser accounting. With this enabled the MCP must not fall back to
+// an unaccounted private Chromium when the server-managed browser is absent.
+// Malformed settings also fail closed instead of quietly switching off policy.
+func (t *nativeBrowserTracker) RequiresSharedBrowser() bool {
+	return t != nil && (t.cfgError != nil || t.limit > 0)
+}
+
 // Native browser call budget defaults to disabled for compatibility. Operator
 // enables it with ARTEX_NATIVE_BROWSER_TOOL_LIMIT, e.g. 400.
 func newNativeBrowserTracker(root string) *nativeBrowserTracker {
