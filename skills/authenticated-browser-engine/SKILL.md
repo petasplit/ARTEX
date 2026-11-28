@@ -161,3 +161,38 @@ operator enables it. It has not yet been proven against external identity
 providers, and the Python runner still accounts for HTTP requests locally.
 The native MCP tool-call budget remains separate; no universal cross-tool
 HTTP-request quota is claimed. Browser route visits are not security findings.
+
+## Recovering an interrupted authenticated browser run
+
+When the browser runner is launched with \`--out\`, it now writes an atomic
+\`assessment-input.json\` checkpoint as navigation progresses, not only at the
+end. A disconnected browser, expired CDP lease or process-level error leaves
+\`run_status: interrupted\` and \`coverage_complete: false\`. The progress
+stream likewise distinguishes interruption from successful completion.
+
+When the **same intent** runs again within 24 hours with the same exact
+allowed origins, roles, seed/protected paths, request cap and link-navigation
+approval, the runner restores only the earlier **route inventory and already
+spent request count**. It does *not* restore historical \`visited\`,
+\`visited_authenticated\` or role-session evidence; authentication must be
+verified again in a fresh browser context. If explicit automatic link
+navigation was approved, previously discovered safe routes can be revisited.
+
+Optional AES-GCM session snapshots can restore the test login, but the runner
+checks the operator-declared authenticated marker on a protected route before
+crediting any restored session. A failed restoration discards the old state;
+it cannot be treated as a valid login.
+
+Interrupted or partially written checkpoints cannot satisfy an ARTEX
+authenticated-coverage goal. The native evidence guard and task dashboard now
+require \`run_status: finished\` as well as fresh, role-by-route verified
+coverage. The saved route inventory contains no cookies, credentials or raw
+HTTP bodies; its file path remains private because routes can themselves be
+sensitive. Checkpoint and vault writes use unpredictable atomic temporary
+files so a leftover \`.tmp\` file cannot block resumption.
+
+**Limitations:** An unexpected OS/process termination can preserve the last
+checkpoint but not the final navigation. The engine may revisit already seen
+pages on the next run; this is deliberate to avoid claiming that historical
+visits prove current authentication. The request count is cumulative only
+within the same resumed intent and not an ARTEX-wide HTTP-request quota.
