@@ -33,7 +33,7 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 	// through the tool-augment closure, not recreated for every worker intent.
 	var browserTracker *nativeBrowserTracker
 	if len(dataDir) > 0 && dataDir[0] != "" {
-		browserTracker = newNativeBrowserTracker(dataDir[0])
+		browserTracker = sharedNativeBrowserTracker(dataDir[0])
 	}
 	agent.SetToolAugment(func(ctx context.Context, agentKey string) ([]actool.CoreTool, agent.DeferredInfo, func()) {
 		// The run's identity for the shared browser's lease & profile isolation (sharedbrowser_guard.go).
