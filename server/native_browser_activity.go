@@ -208,7 +208,7 @@ func (t *nativeBrowserTracker) recordGateBlock(taskID, intentID int64) {
 }
 
 func nativeBrowserQuotaRefusal() string {
-	return fmt.Sprintf("Native shared-browser tool-call budget exhausted or unavailable. "+
-		"Stop calling browser MCP tools and review the operator's ARTEX_NATIVE_BROWSER_TOOL_LIMIT setting. "+
+	return fmt.Sprintf("Native shared-browser tool-call budget exhausted or unavailable. " +
+		"Stop calling browser MCP tools and review the operator's ARTEX_NATIVE_BROWSER_TOOL_LIMIT setting. " +
 		"This budget is for browser tool calls, not HTTP requests.")
 }
