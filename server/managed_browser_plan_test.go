@@ -90,6 +90,25 @@ func TestManagedBrowserChildEnvironmentNoAmbientServerSecrets(t *testing.T) {
 	}
 }
 
+func TestManagedBrowserAndMCPShareOneTaskBudget(t *testing.T) {
+	t.Setenv("ARTEX_NATIVE_BROWSER_TOOL_LIMIT", "2")
+	root := t.TempDir()
+	fromMCP := sharedNativeBrowserTracker(root)
+	fromManaged := sharedNativeBrowserTracker(root)
+	if fromMCP != fromManaged {
+		t.Fatal("MCP and managed browser tool cannot use separate task ledgers")
+	}
+	if ok, err := fromMCP.reserve(42, 1, "mcp__browser__browser_snapshot"); err != nil || !ok {
+		t.Fatal("first native MCP reservation failed", err)
+	}
+	if ok, err := fromManaged.reserve(42, 1, "run_managed_browser_plan"); err != nil || !ok {
+		t.Fatal("managed runner did not share budget", err)
+	}
+	if ok, err := fromMCP.reserve(42, 2, "mcp__browser__browser_navigate"); err != nil || ok {
+		t.Fatal("browser quota exceeded across MCP/managed tools without refusal", err)
+	}
+}
+
 func TestManagedBrowserPlanFileMustBeRegular(t *testing.T) {
 	root := t.TempDir()
 	file := filepath.Join(root,"plan.json")
