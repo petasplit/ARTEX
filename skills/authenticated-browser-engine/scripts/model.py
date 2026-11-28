@@ -170,6 +170,7 @@ class RouteLedger:
     idp_origins: set[str] = field(default_factory=set)
     declared_protected: set[str] = field(default_factory=set)
     routes: dict = field(default_factory=dict)
+    api_endpoints: dict = field(default_factory=dict)
     sessions: dict = field(default_factory=dict)
     requests: int = 0
     denied_requests: int = 0
@@ -195,6 +196,37 @@ class RouteLedger:
             return False
         self.requests += 1
         return True
+
+    def observe_api(self, role: str, url: str, method: str,
+                    resource_type: str) -> None:
+        """Passively inventory authenticated XHR/fetch calls. Never replay.
+
+        No request bodies, query strings, headers, tokens or response bodies
+        are saved. A network observation is not a security test or a verified
+        ability to invoke the same endpoint under a different role.
+        """
+        if (role not in self.expected_roles or
+                self.sessions.get(role, {}).get("state") != "authenticated" or
+                resource_type not in ("fetch", "xhr") or
+                method not in ("GET", "POST", "PUT", "PATCH", "DELETE",
+                               "HEAD", "OPTIONS")):
+            return
+        safe = canonical(url, self.base, self.origins)
+        if safe is None or len(safe) > 1024:
+            return
+        key = (method, safe)
+        if key not in self.api_endpoints:
+            if len(self.api_endpoints) >= 160:
+                return
+            self.api_endpoints[key] = {
+                "method": method, "url": safe, "roles_observed": [],
+                "observations": 0, "passive_only": True,
+            }
+        item = self.api_endpoints[key]
+        item["observations"] = min(item["observations"] + 1, 10000)
+        if role not in item["roles_observed"]:
+            item["roles_observed"].append(role)
+            item["roles_observed"].sort()
 
     def mark_session(self, role: str, state: str, blocker: str = "") -> None:
         if role not in self.expected_roles:
@@ -237,13 +269,15 @@ class RouteLedger:
             "sessions": [self.sessions.get(role, {"role": role, "state": "unknown", "blocker": ""})
                          for role in all_roles],
             "routes": sorted(self.routes.values(), key=lambda x: x["url"]),
+            "api_endpoints": sorted(self.api_endpoints.values(),
+                                    key=lambda x: (x["url"], x["method"])),
             "request_budget": {"used": self.requests, "max": self.max_requests,
                                "denied": self.denied_requests},
             "gaps": gaps[:240],
             "coverage_complete": bool(all_roles and any(x["requires_auth"] for x in self.routes.values()) and not gaps),
             "secure_verdict": None,
             "findings": [], "artifacts": [], "baseline": [], "negative_controls": [],
-            "note": "Authenticated navigation coverage is not a security-test result.",
+            "note": "Authenticated navigation and passive API observations are not security-test results.",
         }
 
 
