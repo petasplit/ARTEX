@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import tempfile
 import time
 
 
@@ -88,10 +89,11 @@ def store(directory: Path, base: str, origins: set[str], role: str,
         "nonce": base64.b64encode(nonce).decode("ascii"),
         "ciphertext": base64.b64encode(ciphertext).decode("ascii"),
     }, separators=(",", ":")).encode("ascii")
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    if tmp.is_symlink():
-        raise SessionVaultError("vault_temp_is_symlink")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    # Crash-safe unique temporary files avoid wedging future session saves
+    # if a previous process was interrupted before replacing the vault.
+    fd, tmp_name = tempfile.mkstemp(
+        prefix="." + path.name + ".", suffix=".tmp", dir=str(directory))
+    tmp = Path(tmp_name)
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(wrapper)
