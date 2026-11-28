@@ -65,9 +65,10 @@ func offlineBrowserProgressSummaries(base string, taskID int64, env dataEnvelope
 			"session_restored": true, "login_verified": true,
 			"role_blocked": true, "route_visited": true,
 			"role_completed": true, "run_finished": true,
+			"run_interrupted": true,
 		}
 		if !allowedStages[last.Stage] ||
-			(checkpoint.State != "running" && checkpoint.State != "finished") ||
+			(checkpoint.State != "running" && checkpoint.State != "finished" && checkpoint.State != "interrupted") ||
 			last.Requests < 0 || last.Discovered < 0 || last.Visited < 0 ||
 			last.Requests > 100000 || last.Discovered > 100000 ||
 			last.Visited > 100000 {
