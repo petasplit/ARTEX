@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Autumn-27/artex/db"
+	actool "github.com/Autumn-27/norma/tool"
 )
 
 func TestNativeBrowserToolLimit(t *testing.T) {
@@ -78,6 +80,51 @@ func TestNativeQuotaBlocksAliasedPlaywrightClients(t *testing.T) {
 	}
 	if denyUnaccountedPlaywrightMCP(nil, strict, false) {
 		t.Fatal("missing MCP configuration is not a Playwright client")
+	}
+}
+
+type browserCounterFakeTool struct {
+	actool.CoreTool
+	calls int
+}
+
+func (f *browserCounterFakeTool) Name() string {
+	return "mcp__browser__browser_snapshot"
+}
+
+func (f *browserCounterFakeTool) Call(context.Context, json.RawMessage, *actool.ToolContext) (actool.Result, error) {
+	f.calls++
+	return actool.Text("snapshot completed"), nil
+}
+
+func TestNativeBrowserCallWrapperActuallyEnforcesCap(t *testing.T) {
+	t.Setenv("ARTEX_NATIVE_BROWSER_TOOL_LIMIT", "2")
+	tracker := newNativeBrowserTracker(t.TempDir())
+	core := &browserCounterFakeTool{}
+	b := newSharedBrowser(context.Background(), sharedBrowserConfig{})
+	wrapped := &sharedBrowserTool{
+		CoreTool: core,
+		b:        b,
+		holder:   "t7/i11",
+		label:    "authorized-browser-test",
+		taskID:   7,
+		intentID: 11,
+		tracker:  tracker,
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := wrapped.Call(context.Background(), json.RawMessage("{}"), nil); err != nil {
+			t.Fatalf("browser wrapper unexpected transport error: %v", err)
+		}
+	}
+	if core.calls != 2 {
+		t.Fatalf("browser budget wrapper called underlying MCP %d times; expected 2", core.calls)
+	}
+	state, err := tracker.loadLocked(7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Calls != 2 || state.Denied != 1 || state.LastState != "quota_blocked" {
+		t.Fatalf("wrapper budget state wrong: %+v", state)
 	}
 }
 
