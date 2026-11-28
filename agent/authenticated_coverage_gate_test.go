@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestExplicitAuthenticatedCoverageGoal(t *testing.T) {
@@ -28,6 +29,7 @@ func TestExplicitAuthenticatedCoverageGoal(t *testing.T) {
 func TestBrowserCheckpointComplete(t *testing.T) {
 	c := browserCheckpoint{
 		Schema: 1, Runner: "artex-playwright-python-v1",
+		GeneratedAtUnix: time.Now().Unix(),
 		CoverageComplete: true, RolesExpected: []string{"member"},
 	}
 	if err := browserCheckpointComplete(c); err == nil {
@@ -52,6 +54,11 @@ func TestBrowserCheckpointComplete(t *testing.T) {
 	if err := browserCheckpointComplete(c); err != nil {
 		t.Fatal(err)
 	}
+	c.GeneratedAtUnix = time.Now().Unix() - 90000
+	if err := browserCheckpointComplete(c); err == nil {
+		t.Fatal("stale authentication evidence must not close a goal")
+	}
+	c.GeneratedAtUnix = time.Now().Unix()
 	c.Routes[0].RoleVisits["member"] = struct {
 		Authenticated bool `json:"authenticated"`
 	}{Authenticated: false}
@@ -72,6 +79,7 @@ func TestAuthenticatedCoverageGoalGate(t *testing.T) {
 	}
 	report := map[string]any{
 		"schema": 1, "runner": "artex-playwright-python-v1",
+		"generated_at_unix": time.Now().Unix(),
 		"coverage_complete": true, "roles_expected": []string{"member"},
 		"sessions": []map[string]any{{"role": "member", "state": "authenticated"}},
 		"routes": []map[string]any{{
