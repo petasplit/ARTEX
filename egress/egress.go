@@ -28,6 +28,7 @@ import (
 	"unicode"
 
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/networkquota"
 )
 
 // Profile is one noise level. The zero Profile is off. Later levers (scanner
@@ -394,6 +395,23 @@ func taskKey(ctx context.Context) string {
 	return ""
 }
 
+// reserveTaskHTTP counts one outbound HTTP attempt through ARTEX-managed
+// clients. This does not account for unmanaged sockets or external tools.
+func reserveTaskHTTP(ctx context.Context) error {
+	scope, _ := intercept.TargetScopeFromContext(ctx)
+	id, _ := strconv.ParseInt(scope.TaskID, 10, 64)
+	return networkquota.Reserve(ctx, id)
+}
+
+type quotaTransport struct{ base http.RoundTripper }
+
+func (t quotaTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if err := reserveTaskHTTP(req.Context()); err != nil {
+		return nil, err
+	}
+	return t.base.RoundTrip(req)
+}
+
 // Do runs fn as one send to u for a caller whose HTTP client is not ours
 // (WebFetch): only the rate, jitter and concurrency of u's host. Nothing is
 // coalesced or cached: each WebFetch call carries its own proxy and its own
@@ -402,6 +420,10 @@ func taskKey(ctx context.Context) string {
 // duplicate request now and then. fn hides the response, so a 429/503 is not
 // retried here. Off, fn just runs.
 func Do[T any](g *Governor, ctx context.Context, u *url.URL, fn func() (T, error)) (T, error) {
+	if err := reserveTaskHTTP(ctx); err != nil {
+		var zero T
+		return zero, err
+	}
 	if g.off() {
 		return fn()
 	}
@@ -423,7 +445,7 @@ func (g *Governor) Transport(namespace string, base http.RoundTripper) http.Roun
 		base = http.DefaultTransport
 	}
 	if g.off() {
-		return base
+		return quotaTransport{base}
 	}
 	return &transport{g, namespace, base}
 }
@@ -517,6 +539,10 @@ func (t *transport) send(req *http.Request) (*http.Response, error) {
 	for attempt := 0; ; attempt++ {
 		release, err := t.g.acquire(req.Context(), host)
 		if err != nil {
+			return nil, err
+		}
+		if err := reserveTaskHTTP(req.Context()); err != nil {
+			release()
 			return nil, err
 		}
 		resp, err := t.base.RoundTrip(req)
