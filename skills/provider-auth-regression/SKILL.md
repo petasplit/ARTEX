@@ -11,3 +11,7 @@ Build separate test-only configurations for password login, username-then-passwo
 Run synthetically against the repository's own browser smoke fixtures before trying a **staging tenant under the operator's control**. For each identity provider (e.g. Keycloak, Okta, Entra ID, Auth0 or Cognito), record the configured version, tenant policy, observed redirect/popup type, successful authenticated marker, token refresh/expiry observations, and any missing supported steps. These names are examples of candidate environments, not claims of real provider coverage.
 
 Never automate credential stuffing, challenge bypass, unauthorized account creation, recovery-code use or consent escalation. Unavailable real tenant credentials and human challenges are blockers, not passes. Do not record test passwords, OTP values, cookies or session tokens in reports.
+
+## Provider contract harness
+
+`python3 skills/provider-auth-regression/scripts/provider_suite.py --contract staging-contract.json --out provider-validation.json` validates a contract offline. Supported metadata classes: keycloak, auth0, okta, entra-id, cognito, custom. A contract must declare `environment: staging`, `operator_approved: true`, and a complete `browser_plan` for authorized test accounts. To actually exercise an operator-owned staging tenant, also pass `--execute-staging`, set `ARTEX_PROVIDER_REGRESSION_APPROVED=1`, and configure the shared task quota. Real-provider testing has not been performed automatically or verified on external tenants; the default remains offline validation.
