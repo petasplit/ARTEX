@@ -23,20 +23,16 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Go formatting diagnostics
-        run: gofmt -d agent/specialist_review_bridge.go agent/specialist_review_bridge_test.go
-      - name: Test adaptive payload engine
-        run: python3 -m unittest discover -s skills/adaptive-payload-engine/tests -p 'test_*.py' -v
-      - name: Test offline specialists
-        run: python3 -m unittest discover -s skills/specialist-review-suite/tests -p 'test_*.py' -v
-      - name: Test local tool harness
-        run: python3 -m unittest discover -s skills/local-tool-harness/tests -p 'test_*.py' -v
-      - name: Test browser assessment exporter
-        run: python3 -m unittest discover -s skills/browser-assessment-export/tests -p 'test_*.py' -v
-      - name: Test authenticated-browser ledger and runner policy
-        run: python3 -m unittest discover -s skills/authenticated-browser-engine/tests -p 'test_*.py' -v
+      - name: Test Python components
+        run: |
+          python3 -m unittest discover -s skills/adaptive-payload-engine/tests -p 'test_*.py' -v
+          python3 -m unittest discover -s skills/specialist-review-suite/tests -p 'test_*.py' -v
+          python3 -m unittest discover -s skills/local-tool-harness/tests -p 'test_*.py' -v
+          python3 -m unittest discover -s skills/browser-assessment-export/tests -p 'test_*.py' -v
+          python3 -m unittest discover -s skills/authenticated-browser-engine/tests -p 'test_*.py' -v
       - name: Test native agent integration
-        run: go test ./agent -run '^Test(AdaptiveTestingGuide|OfflineSpecialistReview|SpecialistReviewRequiresOptIn|ExplicitAuthenticatedCoverageGoal|BrowserCheckpointComplete|AuthenticatedCoverageGoalGate)
+        run: |
+          go test ./agent -run 'Test(AdaptiveTestingGuide|OfflineSpecialistReview|SpecialistReviewRequiresOptIn|ExplicitAuthenticatedCoverageGoal|BrowserCheckpointComplete|AuthenticatedCoverageGoalGate)$' -count=1
       - name: Frontend static export
         working-directory: web
         run: |
@@ -46,7 +42,7 @@ jobs:
         env:
           ARTEX_SKIP_FRONTEND: "1"
           ARTEX_SKIP_NPM_CI: "1"
-          ARTEX_BUILD_VERSION: "adaptive-dev"
+          ARTEX_BUILD_VERSION: "adaptive-browser-dev"
           ARTEX_PACKAGE: "1"
           ARTEX_PACKAGE_DIR: "dist"
           ARTEX_COMPRESS: "0"
@@ -60,36 +56,7 @@ jobs:
           sha256sum dist/*.zip > dist/SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: artex-windows-amd64-adaptive
-          path: |
-            dist/*.zip
-            dist/SHA256SUMS
-          retention-days: 14
- -count=1
-      - name: Frontend static export
-        working-directory: web
-        run: |
-          npm ci
-          npm run build:static
-      - name: Build Windows amd64 portable executable
-        env:
-          ARTEX_SKIP_FRONTEND: "1"
-          ARTEX_SKIP_NPM_CI: "1"
-          ARTEX_BUILD_VERSION: "adaptive-dev"
-          ARTEX_PACKAGE: "1"
-          ARTEX_PACKAGE_DIR: "dist"
-          ARTEX_COMPRESS: "0"
-        run: |
-          mkdir -p server/webui/dist
-          cp -a web/out/. server/webui/dist/
-          ./build.sh --target windows/amd64
-      - name: Verify archive and generate checksum
-        run: |
-          ls -lh dist/*.zip
-          sha256sum dist/*.zip > dist/SHA256SUMS
-      - uses: actions/upload-artifact@v4
-        with:
-          name: artex-windows-amd64-adaptive
+          name: artex-windows-amd64-browser
           path: |
             dist/*.zip
             dist/SHA256SUMS
