@@ -74,7 +74,8 @@ def consolidate(source: dict, source_hash: str,
     # Only a finite, bounded metadata summary is emitted. Never combine
     # raw request values, cookies, credentials, or response bodies here.
     output = {
-        "schema": 2,
+        "schema": 1,
+        "pipeline_schema": 2,
         "pipeline": "artex-coordinated-offline-v1",
         "status": "review_needed" if gaps or blockers else "metadata_reviewed",
         "roles_executed": specialists["roles_executed"],
