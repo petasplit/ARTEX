@@ -8,6 +8,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit, urlunsplit
+from auth_flow import validate_login_flow
 
 MAX_ROLES = 6
 MAX_PAGES_PER_ROLE = 80
@@ -121,6 +122,12 @@ def validate_plan(plan: dict) -> dict:
         for secret in ("username_env", "password_env", "otp_env", "otp_file_env"):
             if secret in role and not str(role[secret]).startswith("ARTEX_TEST_"):
                 raise ValueError("test credentials must be named via ARTEX_TEST_* environment variables")
+        if "login_flow" in role:
+            if sso is not None:
+                raise ValueError("login_flow cannot be combined with popup SSO")
+            if role.get("operator_approved_login_flow") is not True:
+                raise ValueError("multi-step login requires operator approval")
+            validate_login_flow(role["login_flow"])
     page_limit = plan.get("max_pages_per_role", 20)
     requests = plan.get("max_requests", 200)
     delay = plan.get("min_delay_ms", 250)
