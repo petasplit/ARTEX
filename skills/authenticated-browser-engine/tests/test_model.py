@@ -43,7 +43,7 @@ class BrowserPolicyTests(unittest.TestCase):
         ledger.visit("member","/dashboard", authenticated=True)
         report=ledger.report()
         self.assertFalse(report["coverage_complete"])
-        self.assertTrue(any(g["kind"]=="protected_route_unvisited" for g in report["gaps"]))
+        self.assertTrue(any(g["kind"]=="discovered_route_unvisited" for g in report["gaps"]))
         ledger.visit("member","/settings", authenticated=True)
         self.assertTrue(ledger.report()["coverage_complete"])
         self.assertIsNone(ledger.report()["secure_verdict"])
@@ -56,9 +56,11 @@ class BrowserPolicyTests(unittest.TestCase):
         ledger=new_ledger(validate_plan(extended))
         ledger.mark_session("member","authenticated")
         ledger.visit("member","/settings",authenticated=True)
+        ledger.visit("member","/dashboard",authenticated=True)
         self.assertFalse(ledger.report()["coverage_complete"])
         ledger.mark_session("admin","authenticated")
         ledger.visit("admin","/settings",authenticated=True)
+        ledger.visit("admin","/dashboard",authenticated=True)
         self.assertTrue(ledger.report()["coverage_complete"])
 
     def test_discovered_routes_are_not_automatically_covered(self):
