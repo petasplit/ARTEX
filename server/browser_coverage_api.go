@@ -29,6 +29,7 @@ type browserCoverageIntent struct {
 }
 
 type browserCoverageResponse struct {
+	NativeBrowser *nativeBrowserProgress `json:"native_browser,omitempty"`
 	TaskID          string                  `json:"task_id"`
 	Available       bool                    `json:"available"`
 	Intents         []browserCoverageIntent `json:"intents"`
@@ -70,6 +71,23 @@ func readBrowserCoverage(dataDir, taskID string) browserCoverageResponse {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return out
+	}
+	// Native Playwright MCP uses ARTEX's server-managed shared Chromium. It
+	// writes only task-scoped tool-call counts, not HTTP request counts or
+	// authenticated route-coverage claims. Keep those metrics separate.
+	var native nativeBrowserProgress
+	if boundedRegularJSON(filepath.Join(root, nativeBrowserProgressName), 16<<10, &native) &&
+		native.Schema == 1 && native.Runner == "artex-native-mcp-v1" &&
+		native.Calls >= 0 && native.Calls <= 10000000 &&
+		native.Denied >= 0 && native.Denied <= 10000000 &&
+		native.Limit >= 0 && native.Limit <= 100000 &&
+		(native.LastState == "allowed" || native.LastState == "gate_blocked" ||
+			native.LastState == "quota_blocked") &&
+		(native.LastAction == "read" || native.LastAction == "navigate" ||
+			native.LastAction == "interact" || native.LastAction == "none") {
+		// Suppress unrelated data, even if someone wrote additional JSON fields.
+		out.NativeBrowser = &native
+		out.Available = true
 	}
 	const maxIntents = 24
 	checked := 0
