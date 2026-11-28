@@ -27,10 +27,10 @@ func TestManagedBrowserOperatorOriginIndependentApproval(t *testing.T) {
 	for name, value := range map[string]string{
 		"unset": "", "missing_idp": "https://app.example.test,https://api.example.test:8443",
 		"missing_api": "https://app.example.test,https://login.example.test",
-		"wildcard": "https://*.example.test,https://api.example.test:8443,https://login.example.test",
-		"duplicate": approved + ",https://app.example.test",
-		"userinfo": "https://admin@app.example.test,https://api.example.test:8443,https://login.example.test",
-		"path": "https://app.example.test/anything,https://api.example.test:8443,https://login.example.test",
+		"wildcard":    "https://*.example.test,https://api.example.test:8443,https://login.example.test",
+		"duplicate":   approved + ",https://app.example.test",
+		"userinfo":    "https://admin@app.example.test,https://api.example.test:8443,https://login.example.test",
+		"path":        "https://app.example.test/anything,https://api.example.test:8443,https://login.example.test",
 	} {
 		if err := managedOperatorApprovesPlan(plan, value); err == nil {
 			t.Errorf("%s policy unexpectedly allowed", name)
