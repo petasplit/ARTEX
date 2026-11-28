@@ -6,6 +6,9 @@ package server
 // refused until origin pin approval is integrated with this browser path.
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
@@ -71,7 +74,11 @@ func validManagedTestCredential(name string) bool {
 
 // No arbitrary environment inherited. Only selected OS/runtime paths and
 // the exact operator-declared test credential names enter the Python child.
-func managedBrowserEnv(plan managedBrowserPlan, endpoint string) ([]string, error) {
+func managedBrowserEnv(plan managedBrowserPlan, endpoint string, taskID int64) ([]string, error) {
+	if taskID <= 0 {
+		return nil, errors.New("managed_browser_task_identity_missing")
+	}
+	testPrefix := "ARTEX_TEST_T" + strconv.FormatInt(taskID, 10) + "_"
 	if !plan.OperatorApproved || len(plan.AllowedOrigins) == 0 ||
 		len(plan.AllowedOrigins) > 16 || len(plan.Roles) == 0 || len(plan.Roles) > 6 {
 		return nil, errors.New("browser_plan_not_operator_approved")
@@ -93,14 +100,26 @@ func managedBrowserEnv(plan managedBrowserPlan, endpoint string) ([]string, erro
 			if key == "" {
 				continue
 			}
-			if !validManagedTestCredential(key) {
+			if !validManagedTestCredential(key) || !strings.HasPrefix(key, testPrefix) {
 				return nil, errors.New("unapproved_test_credential_name")
 			}
 			names[key] = true
 		}
 	}
+	var scopedVaultKey string
 	if plan.SessionVault.Enabled {
-		names["ARTEX_BROWSER_VAULT_KEY"] = true
+		// Use an independent key for each task. The master never enters a
+		// subprocess, and one role's plan cannot decrypt another task's vault
+		// even when both test the same hostname with the same role names.
+		rawKey, err := base64.StdEncoding.Strict().DecodeString(
+			os.Getenv("ARTEX_BROWSER_VAULT_KEY"))
+		if err != nil || len(rawKey) != 32 {
+			return nil, errors.New("browser_session_master_key_unavailable")
+		}
+		mac := hmac.New(sha256.New, rawKey)
+		_, _ = mac.Write([]byte("artex-managed-vault/v1/task/" +
+			strconv.FormatInt(taskID, 10)))
+		scopedVaultKey = base64.StdEncoding.EncodeToString(mac.Sum(nil))
 	}
 	out := []string{}
 	for _, entry := range os.Environ() {
@@ -111,6 +130,9 @@ func managedBrowserEnv(plan managedBrowserPlan, endpoint string) ([]string, erro
 	}
 	out = append(out, "ARTEX_BROWSER_MANAGED_CDP_ENDPOINT="+endpoint,
 		"PYTHONNOUSERSITE=1", "PYTHONDONTWRITEBYTECODE=1")
+	if scopedVaultKey != "" {
+		out = append(out, "ARTEX_BROWSER_VAULT_KEY="+scopedVaultKey)
+	}
 	return out, nil
 }
 
@@ -222,7 +244,7 @@ func (s *Server) toolRunManagedBrowserPlan() actool.CoreTool {
 				return actool.Errorf("managed browser CDP connection unavailable"), nil
 			}
 			defer revoke()
-			environment, e := managedBrowserEnv(plan, endpoint)
+			environment, e := managedBrowserEnv(plan, endpoint, ri.TaskID)
 			if e != nil {
 				return actool.Errorf("managed browser credential policy invalid"), nil
 			}
