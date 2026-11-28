@@ -1663,6 +1663,12 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 					return actool.Errorf(fmt.Sprintf("prove_goal refused: finding %d cannot close goal %d (%s). The finding remains recorded and visible; bind at least one verified traffic_ref matching the finding's asset via bind_finding_traffic, or for non-HTTP goals prove with a fact backed by a recorded operator message. Goal %d stays open.", ev, goal, check.Reason, goal)), nil
 				}
 			}
+			// A verified finding or fact does not by itself establish full
+			// authenticated route coverage. Explicit coverage goals require
+			// an independently checked browser route/role matrix as well.
+			if gap := authenticatedCoverageGoalGate(t.workBase, t.taskID, goalNode.Payload); gap != nil {
+				return actool.Errorf("prove_goal refused: " + gap.Error()), nil
+			}
 			_ = t.ts.Link(ev, db.RelProves, goal)
 			_ = t.ts.SetNodeState(goal, "met")
 			// Each time a goal is marked met, check whether [all goals] of this task are
