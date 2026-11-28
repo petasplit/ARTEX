@@ -56,7 +56,9 @@ def validate_plan(plan: dict) -> dict:
             raise ValueError("origin must be a string")
         try:
             u = urlsplit(origin)
-            if u.scheme not in ("http", "https") or not u.hostname or u.path not in ("", "/") or u.query or u.fragment or u.username:
+            if (u.scheme not in ("http", "https") or not u.hostname or
+                "*" in u.hostname or u.path not in ("", "/") or
+                u.query or u.fragment or u.username):
                 raise ValueError("invalid origin")
             normalized = canonical("/", origin, {origin.rstrip("/")})
             if normalized is None:
@@ -101,7 +103,8 @@ def validate_plan(plan: dict) -> dict:
                     raise ValueError("IdP origin must be a string")
                 u = urlsplit(value)
                 if (u.scheme not in ("https", "http") or not u.hostname or
-                    u.path not in ("", "/") or u.query or u.fragment or
+                    "*" in u.hostname or u.path not in ("", "/") or
+                    u.query or u.fragment or
                     u.username is not None or u.password is not None):
                     raise ValueError("invalid IdP origin")
                 if canonical("/", value, {value.rstrip("/").lower()}) is None:
