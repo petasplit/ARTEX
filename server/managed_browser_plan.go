@@ -24,7 +24,6 @@ import (
 )
 
 const managedBrowserTaskEnv = "ARTEX_MANAGED_BROWSER_TASK_IDS"
-const managedBrowserRunTimeout = 120 * time.Second
 
 type managedBrowserPlan struct {
 	OperatorApproved bool     `json:"operator_approved_managed_browser"`
@@ -279,8 +278,12 @@ func (s *Server) toolRunManagedBrowserPlan() actool.CoreTool {
 			if !foundMCP {
 				return actool.Errorf("ARTEX shared browser MCP configuration missing"), nil
 			}
+			timeout, timeoutErr := managedBrowserTimeout(os.Getenv(managedBrowserTimeoutEnv))
+			if timeoutErr != nil {
+				return actool.Errorf("managed browser timeout operator configuration invalid"), nil
+			}
 			holder, label := browserRunHolder(ri, "worker")
-			runCtx, cancel := context.WithTimeout(ctx, managedBrowserRunTimeout)
+			runCtx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
 			if s.browser.Ensure(runCtx, browserProfileScope(ri), proxy, ca, holder) != nil {
 				return actool.Errorf("shared browser unavailable or held by another run"), nil
