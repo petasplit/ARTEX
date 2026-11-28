@@ -14,6 +14,8 @@ from pathlib import Path
 import time
 
 from model import MAX_LINKS_PER_PAGE, canonical, new_ledger, validate_plan
+from session_vault import SessionVaultError, store, restore, discard
+from sso_popup import popup_sso_login
 
 
 def _secret(role: dict, field: str) -> str:
@@ -55,6 +57,9 @@ def _safe_route(ledger, base: str, raw: str) -> str:
 
 def _login(page, role: dict, ledger, base: str, timeout_ms: int) -> bool:
     name = role["id"]
+    if isinstance(role.get("sso"), dict):
+        return popup_sso_login(page, role, ledger, base, timeout_ms,
+                               _secret, _otp_code, _visible)
     email = _secret(role, "username_env")
     password = _secret(role, "password_env")
     if not email or not password:
@@ -137,11 +142,52 @@ def _collect_links(page, cap: int) -> list[str]:
         return []
 
 
+def _fresh_context(browser, ledger, timeout_ms: int, state=None):
+    opts = {"accept_downloads": False, "service_workers": "block"}
+    if state is not None:
+        opts["storage_state"] = state
+    context = browser.new_context(**opts)
+
+    def scoped_route(route):
+        try:
+            if ledger.request(route.request.url):
+                route.continue_()
+            else:
+                route.abort()
+        except Exception:
+            route.abort()
+
+    context.route("**/*", scoped_route)
+    page = context.new_page()
+    page.set_default_timeout(timeout_ms)
+    return context, page
+
+
+def _try_restore_session(page, role: dict, ledger, config: dict,
+                         timeout_ms: int) -> bool:
+    candidates = [*config["protected_paths"], *config["seed_paths"]]
+    probe = candidates[0] if candidates else config["base"]
+    url = canonical(probe, config["base"], config["origins"])
+    if url is None:
+        return False
+    try:
+        response = page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
+        final = canonical(page.url, config["base"], config["origins"])
+        if (final != url or response is None or not 200 <= response.status < 400 or
+                not _visible(page, role["authenticated_selector"], timeout_ms)):
+            return False
+        ledger.mark_session(role["id"], "authenticated")
+        ledger.sessions[role["id"]]["restored"] = True
+        return True
+    except Exception:
+        return False
+
+
 def run(plan: dict) -> dict:
     config = validate_plan(plan)
     ledger = new_ledger(config)
     try:
-        from playwright.sync_api import sync_playwright  # optional runtime dependency
+        from playwright.sync_api import sync_playwright
     except ImportError as e:
         raise RuntimeError("Playwright unavailable: install python package and Chromium") from e
 
@@ -152,35 +198,55 @@ def run(plan: dict) -> dict:
     if not 1 <= cap_links <= MAX_LINKS_PER_PAGE:
         raise ValueError("max_links_per_page outside bounds")
 
+    vault_config = config["session_vault"]
+    use_vault = vault_config.get("enabled") is True
+    vault_dir = Path(vault_config["directory"]) if use_vault else None
+
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         try:
             for role in config["roles"]:
+                name = role["id"]
                 if ledger.requests >= ledger.max_requests:
-                    ledger.mark_session(role["id"], "blocked", "request_budget_exhausted")
+                    ledger.mark_session(name, "blocked", "request_budget_exhausted")
                     continue
-                # Fresh isolated session per declared test role; never import
-                # another role's cookies or storage state.
-                context = browser.new_context(accept_downloads=False,
-                                              service_workers="block")
-                try:
-                    def scoped_route(route):
-                        try:
-                            if ledger.request(route.request.url):
-                                route.continue_()
-                            else:
-                                route.abort()
-                        except Exception:
-                            route.abort()
-
-                    context.route("**/*", scoped_route)
-                    page = context.new_page()
-                    page.set_default_timeout(timeout_ms)
-                    if not _login(page, role, ledger, config["base"], timeout_ms):
+                snapshot = None
+                if use_vault:
+                    try:
+                        snapshot = restore(vault_dir, config["base"],
+                                           config["origins"], name)
+                    except SessionVaultError:
+                        # No silent downgrade to plaintext or cached credentials.
+                        ledger.mark_session(name, "blocked", "session_vault_unavailable")
                         continue
 
-                    # Scope-approved, GET-only page navigations. No clicking
-                    # destructive UI elements; no automatic form submissions.
+                context, page = _fresh_context(browser, ledger, timeout_ms, snapshot)
+                try:
+                    resumed = False
+                    if snapshot is not None:
+                        resumed = _try_restore_session(page, role, ledger, config,
+                                                       timeout_ms)
+                        if not resumed:
+                            # Never reuse a failed restoration context for login.
+                            if use_vault:
+                                discard(vault_dir, name)
+                            context.close()
+                            context, page = _fresh_context(browser, ledger, timeout_ms)
+
+                    if not resumed and not _login(page, role, ledger,
+                                                  config["base"], timeout_ms):
+                        continue
+
+                    if use_vault and not resumed:
+                        try:
+                            store(vault_dir, config["base"], config["origins"],
+                                  name, context.storage_state(),
+                                  ttl_seconds=vault_config.get("ttl_seconds", 3600))
+                        except SessionVaultError:
+                            ledger.mark_session(name, "blocked",
+                                                "session_vault_write_failed")
+                            continue
+
                     pending = []
                     seen = set()
                     for path in [*config["protected_paths"], *config["seed_paths"]]:
@@ -190,7 +256,8 @@ def run(plan: dict) -> dict:
 
                     while pending and len(seen) < config["max_pages_per_role"]:
                         if ledger.requests >= ledger.max_requests:
-                            ledger.mark_session(role["id"], "blocked", "request_budget_exhausted")
+                            ledger.mark_session(name, "blocked",
+                                                "request_budget_exhausted")
                             break
                         url = pending.pop(0)
                         if url in seen:
@@ -201,27 +268,23 @@ def run(plan: dict) -> dict:
                                                  timeout=timeout_ms)
                             current = _safe_route(ledger, config["base"], page.url)
                             status = response.status if response is not None else 0
-                            # Redirects to login must not count as visits of an
-                            # authenticated protected route.
                             if current != url or not 200 <= status < 400:
                                 continue
                             if not _visible(page, role["authenticated_selector"], 800):
-                                ledger.mark_session(role["id"], "expired",
+                                ledger.mark_session(name, "expired",
                                                     "auth_marker_missing_after_navigation")
+                                if use_vault:
+                                    discard(vault_dir, name)
                                 break
-                            ledger.visit(role["id"], current, authenticated=True)
+                            ledger.visit(name, current, authenticated=True)
                             for href in _collect_links(page, cap_links):
                                 normalized = ledger.discover(href, protected=True)
-                                # Newly discovered links are inventory only unless
-                                # the operator explicitly authorizes navigation.
                                 approved = (plan.get("crawl_discovered_links") is True and
                                             plan.get("operator_approved_link_navigation") is True)
                                 if (approved and normalized and _safe_discovered_navigation(normalized)
                                         and normalized not in seen and normalized not in pending):
                                     pending.append(normalized)
                         except Exception:
-                            # A navigation error is a coverage gap, not a negative
-                            # vulnerability result.
                             continue
                         time.sleep(config["min_delay_ms"] / 1000)
                 finally:
@@ -229,7 +292,6 @@ def run(plan: dict) -> dict:
         finally:
             browser.close()
     return ledger.report()
-
 
 def save_private_json(path: Path, document: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
