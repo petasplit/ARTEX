@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/networkquota"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -131,6 +132,18 @@ func managedBrowserEnv(plan managedBrowserPlan, endpoint string, taskID int64) (
 	}
 	out = append(out, "ARTEX_BROWSER_MANAGED_CDP_ENDPOINT="+endpoint,
 		"PYTHONNOUSERSITE=1", "PYTHONDONTWRITEBYTECODE=1")
+	// The shared SQLite quota is configured by ARTEX itself, never by
+	// a worker-supplied browser plan. Python uses this exact DB and task ID.
+	quotaDB, quotaLimit, quotaEnabled, quotaErr := networkquota.Config()
+	if quotaErr != nil {
+		return nil, errors.New("invalid_shared_network_quota_configuration")
+	}
+	if quotaEnabled {
+		out = append(out,
+			"ARTEX_NETWORK_QUOTA_DB="+quotaDB,
+			"ARTEX_NETWORK_QUOTA_LIMIT="+strconv.Itoa(quotaLimit),
+			"ARTEX_NETWORK_QUOTA_TASK_ID="+strconv.FormatInt(taskID, 10))
+	}
 	if scopedVaultKey != "" {
 		out = append(out, "ARTEX_BROWSER_VAULT_KEY="+scopedVaultKey)
 	}
