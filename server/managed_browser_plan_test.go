@@ -115,7 +115,7 @@ func TestManagedBrowserChildEnvironmentNoAmbientServerSecrets(t *testing.T) {
 		}
 	}
 	for _, private := range []string{"AWS_SECRET_ACCESS_KEY", "ARTEX_PG_DSN", "DONT_INHERIT_THIS"} {
-		if strings.Contains(joined,private) {
+		if strings.Contains(joined, private) {
 			t.Fatal("unrelated server secret leaked to browser subprocess")
 		}
 	}
