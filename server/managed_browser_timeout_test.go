@@ -11,10 +11,10 @@ func TestManagedBrowserTimeoutDefaultAndBounds(t *testing.T) {
 		want  time.Duration
 		ok    bool
 	}{
-		{"", 600*time.Second, true},
-		{"120", 120*time.Second, true},
-		{"600", 600*time.Second, true},
-		{"1800", 1800*time.Second, true},
+		{"", 600 * time.Second, true},
+		{"120", 120 * time.Second, true},
+		{"600", 600 * time.Second, true},
+		{"1800", 1800 * time.Second, true},
 		{"119", 0, false},
 		{"1801", 0, false},
 		{"0", 0, false},
