@@ -29,7 +29,7 @@ func TestExplicitAuthenticatedCoverageGoal(t *testing.T) {
 func TestBrowserCheckpointComplete(t *testing.T) {
 	c := browserCheckpoint{
 		Schema: 1, Runner: "artex-playwright-python-v1",
-		GeneratedAtUnix: time.Now().Unix(),
+		GeneratedAtUnix:  time.Now().Unix(),
 		CoverageComplete: true, RolesExpected: []string{"member"},
 	}
 	if err := browserCheckpointComplete(c); err == nil {
@@ -83,7 +83,7 @@ func TestAuthenticatedCoverageGoalGate(t *testing.T) {
 		"generated_at_unix": time.Now().Unix(),
 		"coverage_complete": true,
 		"roles_expected":    []string{"member"},
-		"sessions": []map[string]any{{"role": "member", "state": "authenticated"}},
+		"sessions":          []map[string]any{{"role": "member", "state": "authenticated"}},
 		"routes": []map[string]any{{
 			"url":           "https://lab.example.test/settings",
 			"requires_auth": true,
