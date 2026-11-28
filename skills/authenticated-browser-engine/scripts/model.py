@@ -4,6 +4,7 @@ This module never opens a network connection or reads credentials.
 """
 from __future__ import annotations
 import json
+import time
 from collections import deque
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit, urlunsplit
@@ -230,6 +231,7 @@ class RouteLedger:
                     gaps.append({"kind": "protected_route_unvisited", "role": role, "route": url})
         return {
             "schema": 1, "runner": "artex-playwright-python-v1",
+            "generated_at_unix": int(time.time()),
             "allowed_hosts": sorted({urlsplit(o).hostname for o in self.origins}),
             "roles_expected": list(all_roles),
             "sessions": [self.sessions.get(role, {"role": role, "state": "unknown", "blocker": ""})
