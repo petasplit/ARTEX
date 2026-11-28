@@ -33,6 +33,20 @@ class ReviewerTests(unittest.TestCase):
         self.assertTrue(report["blockers"])
         self.assertTrue(report["gaps"])
 
+    def test_role_specific_route_matrix(self):
+        base = {
+            "roles_expected": ["member", "admin"],
+            "routes": [{"url": "https://lab.example.test/settings",
+                        "discovered": True, "visited": True,
+                        "visited_authenticated": True, "requires_auth": True,
+                        "role_visits": {"member": {"authenticated": True}}}],
+        }
+        report = r.check_routes(base)
+        self.assertEqual(report["metrics"]["protected_unverified"], 1)
+        self.assertTrue(any("admin" in g for g in report["gaps"]))
+        base["routes"][0]["role_visits"]["admin"] = {"authenticated": True}
+        self.assertEqual(r.check_routes(base)["status"], "reviewed")
+
     def test_report_missing_sections(self):
         report = r.review({"report_sections": ["scope"]}, ["report-integrity-reviewer"])
         self.assertIn("report_section_missing:impact", report["gaps"])
