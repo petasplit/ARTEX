@@ -98,6 +98,26 @@ export function BrowserCoverageTab({ taskId }: { taskId: string }) {
 
       {snapshot?.available && (
         <>
+          {snapshot.native_browser && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-sm">ARTEX native shared-browser MCP</CardTitle>
+                <CardDescription>
+                  Server-managed browser tool calls across this task’s workers, governed by the existing operator/lease controls.
+                  Tool-call limits are distinct from HTTP request limits.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="grid gap-2 text-sm sm:grid-cols-4">
+                <div><span className="text-muted-foreground">Browser tool calls:</span> {snapshot.native_browser.calls}</div>
+                <div><span className="text-muted-foreground">Denied / gated:</span> {snapshot.native_browser.denied}</div>
+                <div><span className="text-muted-foreground">Call limit:</span> {snapshot.native_browser.limit > 0 ? snapshot.native_browser.limit : "Not configured"}</div>
+                <div><span className="text-muted-foreground">Last action:</span> {snapshot.native_browser.last_action} ({snapshot.native_browser.last_state})</div>
+                <p className="text-xs text-muted-foreground sm:col-span-4">
+                  This counter tracks native browser MCP tool invocations, not individual network requests or verified vulnerability tests.
+                </p>
+              </CardContent>
+            </Card>
+          )}
           <div className="grid gap-3 md:grid-cols-3">
             <Card className="gap-2">
               <CardHeader>
