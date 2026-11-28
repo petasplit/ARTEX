@@ -18,6 +18,7 @@ from session_vault import SessionVaultError, store, restore, discard
 from sso_popup import popup_sso_login
 from progress import ProgressRecorder
 from managed_cdp import connect_managed, managed_cdp_endpoint
+from checkpoint import plan_digest, incomplete_inventory
 
 
 def _secret(role: dict, field: str) -> str:
@@ -185,9 +186,18 @@ def _try_restore_session(page, role: dict, ledger, config: dict,
         return False
 
 
-def run(plan: dict, progress: ProgressRecorder | None = None, *, managed: bool = False) -> dict:
+def run(plan: dict, progress: ProgressRecorder | None = None, *, managed: bool = False,
+        checkpoint_path: Path | None = None) -> dict:
     config = validate_plan(plan)
     ledger = new_ledger(config)
+    digest = plan_digest(config, plan)
+    if checkpoint_path is not None:
+        previous_routes, used_requests = incomplete_inventory(checkpoint_path, config, digest)
+        # Resume only the scope-checked route inventory and cumulative budget.
+        # Previously visited/authenticated states are NEVER imported.
+        ledger.requests = used_requests
+        for url, protected in previous_routes:
+            ledger.discover(url, protected=protected)
 
     def emit(role: str, stage: str, blocker: str = "") -> None:
         if progress is None:
@@ -199,6 +209,15 @@ def run(plan: dict, progress: ProgressRecorder | None = None, *, managed: bool =
                 else role in item["role_visits"]
                 for item in ledger.routes.values()),
             blocker=blocker)
+        if checkpoint_path is not None:
+            snap = ledger.report()
+            snap["scope_digest"] = digest
+            snap["run_status"] = ("finished" if stage == "run_finished" else
+                                  "interrupted" if stage == "run_interrupted" else
+                                  "running")
+            if stage != "run_finished":
+                snap["coverage_complete"] = False
+            save_private_json(checkpoint_path, snap)
     emit("system", "run_started")
     try:
         from playwright.sync_api import sync_playwright
@@ -216,112 +235,135 @@ def run(plan: dict, progress: ProgressRecorder | None = None, *, managed: bool =
     use_vault = vault_config.get("enabled") is True
     vault_dir = Path(vault_config["directory"]) if use_vault else None
 
-    with sync_playwright() as playwright:
-        # A managed run can only attach through the ARTEX server-issued
-        # loopback CDP proxy. It never launches a competing Chromium.
-        browser = connect_managed(playwright) if managed else playwright.chromium.launch(headless=True)
-        try:
-            for role in config["roles"]:
-                name = role["id"]
-                emit(name, "role_started")
-                if ledger.requests >= ledger.max_requests:
-                    ledger.mark_session(name, "blocked", "request_budget_exhausted")
-                    emit(name, "role_blocked", "request_budget_exhausted")
-                    continue
-                snapshot = None
-                if use_vault:
-                    try:
-                        snapshot = restore(vault_dir, config["base"],
-                                           config["origins"], name)
-                    except SessionVaultError:
-                        # No silent downgrade to plaintext or cached credentials.
-                        ledger.mark_session(name, "blocked", "session_vault_unavailable")
-                        emit(name, "role_blocked", "session_vault_unavailable")
+    try:
+        with sync_playwright() as playwright:
+            # A managed run can only attach through the ARTEX server-issued
+            # loopback CDP proxy. It never launches a competing Chromium.
+            browser = connect_managed(playwright) if managed else playwright.chromium.launch(headless=True)
+            try:
+                for role in config["roles"]:
+                    name = role["id"]
+                    emit(name, "role_started")
+                    if ledger.requests >= ledger.max_requests:
+                        ledger.mark_session(name, "blocked", "request_budget_exhausted")
+                        emit(name, "role_blocked", "request_budget_exhausted")
                         continue
-
-                context, page = _fresh_context(browser, ledger, timeout_ms, snapshot)
-                try:
-                    resumed = False
-                    if snapshot is not None:
-                        resumed = _try_restore_session(page, role, ledger, config,
-                                                       timeout_ms)
-                        if resumed:
-                            emit(name, "session_restored")
-                        if not resumed:
-                            # Never reuse a failed restoration context for login.
-                            if use_vault:
-                                discard(vault_dir, name)
-                            context.close()
-                            context, page = _fresh_context(browser, ledger, timeout_ms)
-
-                    if not resumed and not _login(page, role, ledger,
-                                                  config["base"], timeout_ms):
-                        emit(name, "role_blocked",
-                             ledger.sessions.get(name, {}).get("blocker", "login_unverified"))
-                        continue
-                    if not resumed:
-                        emit(name, "login_verified")
-
-                    if use_vault and not resumed:
+                    snapshot = None
+                    if use_vault:
                         try:
-                            store(vault_dir, config["base"], config["origins"],
-                                  name, context.storage_state(),
-                                  ttl_seconds=vault_config.get("ttl_seconds", 3600))
+                            snapshot = restore(vault_dir, config["base"],
+                                               config["origins"], name)
                         except SessionVaultError:
-                            ledger.mark_session(name, "blocked",
-                                                "session_vault_write_failed")
-                            emit(name, "role_blocked", "session_vault_write_failed")
+                            # No silent downgrade to plaintext or cached credentials.
+                            ledger.mark_session(name, "blocked", "session_vault_unavailable")
+                            emit(name, "role_blocked", "session_vault_unavailable")
                             continue
 
-                    pending = []
-                    seen = set()
-                    for path in [*config["protected_paths"], *config["seed_paths"]]:
-                        url = ledger.discover(path, protected=path in config["protected_paths"])
-                        if url is not None and url not in pending:
-                            pending.append(url)
-
-                    while pending and len(seen) < config["max_pages_per_role"]:
-                        if ledger.requests >= ledger.max_requests:
-                            ledger.mark_session(name, "blocked",
-                                                "request_budget_exhausted")
-                            break
-                        url = pending.pop(0)
-                        if url in seen:
-                            continue
-                        seen.add(url)
-                        try:
-                            response = page.goto(url, wait_until="domcontentloaded",
-                                                 timeout=timeout_ms)
-                            current = _safe_route(ledger, config["base"], page.url)
-                            status = response.status if response is not None else 0
-                            if current != url or not 200 <= status < 400:
-                                continue
-                            if not _visible(page, role["authenticated_selector"], 800):
-                                ledger.mark_session(name, "expired",
-                                                    "auth_marker_missing_after_navigation")
+                    context, page = _fresh_context(browser, ledger, timeout_ms, snapshot)
+                    try:
+                        resumed = False
+                        if snapshot is not None:
+                            resumed = _try_restore_session(page, role, ledger, config,
+                                                           timeout_ms)
+                            if resumed:
+                                emit(name, "session_restored")
+                            if not resumed:
+                                # Never reuse a failed restoration context for login.
                                 if use_vault:
                                     discard(vault_dir, name)
-                                break
-                            ledger.visit(name, current, authenticated=True)
-                            emit(name, "route_visited")
-                            for href in _collect_links(page, cap_links):
-                                normalized = ledger.discover(href, protected=True)
-                                approved = (plan.get("crawl_discovered_links") is True and
-                                            plan.get("operator_approved_link_navigation") is True)
-                                if (approved and normalized and _safe_discovered_navigation(normalized)
-                                        and normalized not in seen and normalized not in pending):
-                                    pending.append(normalized)
-                        except Exception:
+                                context.close()
+                                context, page = _fresh_context(browser, ledger, timeout_ms)
+
+                        if not resumed and not _login(page, role, ledger,
+                                                      config["base"], timeout_ms):
+                            emit(name, "role_blocked",
+                                 ledger.sessions.get(name, {}).get("blocker", "login_unverified"))
                             continue
-                        time.sleep(config["min_delay_ms"] / 1000)
-                finally:
-                    emit(name, "role_completed",
-                         ledger.sessions.get(name, {}).get("blocker", ""))
-                    context.close()
-        finally:
-            browser.close()
+                        if not resumed:
+                            emit(name, "login_verified")
+
+                        if use_vault and not resumed:
+                            try:
+                                store(vault_dir, config["base"], config["origins"],
+                                      name, context.storage_state(),
+                                      ttl_seconds=vault_config.get("ttl_seconds", 3600))
+                            except SessionVaultError:
+                                ledger.mark_session(name, "blocked",
+                                                    "session_vault_write_failed")
+                                emit(name, "role_blocked", "session_vault_write_failed")
+                                continue
+
+                        pending = []
+                        seen = set()
+                        for path in [*config["protected_paths"], *config["seed_paths"]]:
+                            url = ledger.discover(path, protected=path in config["protected_paths"])
+                            if url is not None and url not in pending:
+                                pending.append(url)
+
+                        while pending and len(seen) < config["max_pages_per_role"]:
+                            if ledger.requests >= ledger.max_requests:
+                                ledger.mark_session(name, "blocked",
+                                                    "request_budget_exhausted")
+                                break
+                            url = pending.pop(0)
+                            if url in seen:
+                                continue
+                            seen.add(url)
+                            try:
+                                response = page.goto(url, wait_until="domcontentloaded",
+                                                     timeout=timeout_ms)
+                                current = _safe_route(ledger, config["base"], page.url)
+                                status = response.status if response is not None else 0
+                                if current != url or not 200 <= status < 400:
+                                    continue
+                                if not _visible(page, role["authenticated_selector"], 800):
+                                    ledger.mark_session(name, "expired",
+                                                        "auth_marker_missing_after_navigation")
+                                    if use_vault:
+                                        discard(vault_dir, name)
+                                    break
+                                ledger.visit(name, current, authenticated=True)
+                                emit(name, "route_visited")
+                                for href in _collect_links(page, cap_links):
+                                    normalized = ledger.discover(href, protected=True)
+                                    approved = (plan.get("crawl_discovered_links") is True and
+                                                plan.get("operator_approved_link_navigation") is True)
+                                    if (approved and normalized and _safe_discovered_navigation(normalized)
+                                            and normalized not in seen and normalized not in pending):
+                                        pending.append(normalized)
+                            except Exception as exc:
+                                # When the server revokes the CDP lease (for
+                                # example during an operator takeover), stop
+                                # instead of claiming a clean completed pass.
+                                label = type(exc).__name__.lower()
+                                if ("targetclosed" in label or
+                                        "connectionclosed" in label or
+                                        "browserclosed" in label):
+                                    ledger.mark_session(name, "blocked",
+                                                        "browser_connection_interrupted")
+                                    emit(name, "role_blocked", "browser_connection_interrupted")
+                                    break
+                                continue
+                            time.sleep(config["min_delay_ms"] / 1000)
+                    finally:
+                        emit(name, "role_completed",
+                             ledger.sessions.get(name, {}).get("blocker", ""))
+                        context.close()
+            finally:
+                # In managed mode ARTEX owns the Chromium process; leaving the
+                # Playwright transport must not shut down the operator's browser.
+                if not managed:
+                    browser.close()
+    except Exception:
+        # This is an incomplete assessment, not an absence-of-vulnerability
+        # result. Do not reflect exception text: it can contain token URLs.
+        emit("system", "run_interrupted")
+        raise RuntimeError("browser_run_interrupted") from None
     emit("system", "run_finished")
-    return ledger.report()
+    report = ledger.report()
+    report["scope_digest"] = digest
+    report["run_status"] = "finished"
+    return report
 
 def save_private_json(path: Path, document: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -351,7 +393,8 @@ def main() -> None:
                           "request_budget": options["max_requests"], "managed": args.managed}))
         return
     try:
-        report = run(plan, ProgressRecorder(args.out.with_name("browser-progress.json")), managed=args.managed)
+        report = run(plan, ProgressRecorder(args.out.with_name("browser-progress.json")),
+                     managed=args.managed, checkpoint_path=args.out)
     except RuntimeError as e:
         # Do not expose secrets or browser page contents in error output.
         parser.error(str(e))
