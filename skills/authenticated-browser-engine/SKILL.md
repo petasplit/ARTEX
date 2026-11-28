@@ -1,0 +1,65 @@
+---
+name: authenticated-browser-engine
+description: Bounded role-aware Playwright crawling of explicitly authorized test accounts with exact-origin scope checks, OTP handoff, and per-route authenticated coverage.
+allowed-tools: Bash(python3:*)
+---
+
+# Authenticated Browser Engine (experimental)
+
+Runs normal sign-in for explicitly configured **test accounts**, then explores configured protected routes and same-origin links in isolated browser sessions. It does not solve or bypass CAPTCHA, MFA, passkeys, or SSO challenges. It records those as blockers.
+
+**Requirements (installed separately):**
+
+\`\`\`bash
+python -m pip install playwright
+python -m playwright install chromium
+\`\`\`
+
+Only use systems for which you have testing authorization and sufficient request budgets. Never point the runner at a production site without scope approval; the runtime aborts off-origin requests, including third-party CDNs, and can therefore break some legitimate login pages.
+
+Example plan (no secret values in JSON):
+
+\`\`\`json
+{
+  "base_url": "https://app.example.test",
+  "allowed_origins": ["https://app.example.test"],
+  "roles": [{
+    "id": "member",
+    "login_url": "/login",
+    "username_selector": "#email",
+    "password_selector": "#password",
+    "submit_selector": "#submit",
+    "authenticated_selector": "#user-menu",
+    "username_env": "ARTEX_TEST_MEMBER_EMAIL",
+    "password_env": "ARTEX_TEST_MEMBER_PASSWORD",
+    "otp_selector": "input[autocomplete=one-time-code]",
+    "otp_env": "ARTEX_TEST_MEMBER_OTP"
+  }],
+  "seed_paths": ["/dashboard"],
+  "protected_paths": ["/dashboard", "/settings"],
+  "max_pages_per_role": 20,
+  "max_requests": 200,
+  "min_delay_ms": 250
+}
+\`\`\`
+
+Set the required \`ARTEX_TEST_*\` variables in your own process environment. For a code retrieved through an operator-controlled inbox adapter, set a role's \`otp_file_env\` to another \`ARTEX_TEST_*\` variable containing a private file path. Account creation is disabled by default; it can be enabled only by an explicit \`signup\` entry with \`operator_approved: true\`, using the same operator-supplied test credentials.
+
+Run:
+
+\`\`\`bash
+python skills/authenticated-browser-engine/scripts/crawl.py \
+  --plan browser-plan.json \
+  --out data/tasks/1/i10/assessment-input.json
+\`\`\`
+
+To validate policy without launching Chromium:
+
+\`\`\`bash
+python skills/authenticated-browser-engine/scripts/crawl.py \
+  --plan browser-plan.json --out unused.json --validate-only
+\`\`\`
+
+The output is compatible with ARTEX's existing opt-in offline-specialist bridge (\`ARTEX_SPECIALIST_REVIEW=1\`). It contains route/role visit evidence, session blockers, a shared browser request count, no raw cookies, no passwords, no HTML response bodies, and no claim that a route is secure. The coordinator can use it to prioritize missing authenticated coverage.
+
+Current limitations: one browser process per run, no persistent session-state vault, no popup-only SSO, no real-browser integration test in GitHub CI, and no universal quota enforcement over ARTEX's *other* network tools. The browser runner never automatically resolves CAPTCHA or hardware MFA.
