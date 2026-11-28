@@ -22,6 +22,7 @@ from managed_cdp import connect_managed, managed_cdp_endpoint
 from checkpoint import plan_digest, incomplete_inventory
 from plan_integrity import APPROVED_PLAN_ENV, verify_approved_plan
 from auth_flow import login_steps
+from shared_quota import SharedQuota
 
 
 def _secret(role: dict, field: str) -> str:
@@ -206,6 +207,12 @@ def run(plan: dict, progress: ProgressRecorder | None = None, *, managed: bool =
         checkpoint_path: Path | None = None) -> dict:
     config = validate_plan(plan)
     ledger = new_ledger(config)
+    try:
+        quota = SharedQuota.from_env()
+    except ValueError:
+        raise RuntimeError("shared_network_quota_configuration_invalid") from None
+    if quota is not None:
+        ledger.reserve_shared_request = quota.reserve
     digest = plan_digest(config, plan)
     previous_routes = []
     if checkpoint_path is not None:
