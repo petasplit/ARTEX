@@ -26,16 +26,16 @@ const managedBrowserRunTimeout = 120 * time.Second
 type managedBrowserPlan struct {
 	OperatorApproved bool     `json:"operator_approved_managed_browser"`
 	AllowedOrigins   []string `json:"allowed_origins"`
-	Roles []struct {
+	Roles            []struct {
 		UsernameEnv string `json:"username_env"`
 		PasswordEnv string `json:"password_env"`
-		OTPEnv string `json:"otp_env"`
-		OTPFileEnv string `json:"otp_file_env"`
-		SSO *struct {
+		OTPEnv      string `json:"otp_env"`
+		OTPFileEnv  string `json:"otp_file_env"`
+		SSO         *struct {
 			UsernameEnv string `json:"username_env"`
 			PasswordEnv string `json:"password_env"`
-			OTPEnv string `json:"otp_env"`
-			OTPFileEnv string `json:"otp_file_env"`
+			OTPEnv      string `json:"otp_env"`
+			OTPFileEnv  string `json:"otp_file_env"`
 		} `json:"sso"`
 	} `json:"roles"`
 	SessionVault struct {
@@ -247,15 +247,15 @@ func (s *Server) toolRunManagedBrowserPlan() actool.CoreTool {
 			for _, item := range report.Intents {
 				if item.IntentID == ri.IntentID {
 					return jsonResult(map[string]any{
-						"intent_id": ri.IntentID,
-						"coverage_complete": item.CoverageComplete,
-						"routes_discovered": item.RoutesDiscovered,
-						"routes_visited": item.RoutesVisited,
-						"expected_roles": item.ExpectedRoles,
-						"authenticated_roles": item.AuthenticatedRoles,
-						"outstanding_gaps": item.OutstandingGaps,
+						"intent_id":             ri.IntentID,
+						"coverage_complete":     item.CoverageComplete,
+						"routes_discovered":     item.RoutesDiscovered,
+						"routes_visited":        item.RoutesVisited,
+						"expected_roles":        item.ExpectedRoles,
+						"authenticated_roles":   item.AuthenticatedRoles,
+						"outstanding_gaps":      item.OutstandingGaps,
 						"browser_http_requests": item.Requests,
-						"note": "Navigation evidence only, not a vulnerability finding",
+						"note":                  "Navigation evidence only, not a vulnerability finding",
 					})
 				}
 			}
