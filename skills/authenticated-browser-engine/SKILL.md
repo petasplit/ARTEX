@@ -122,6 +122,7 @@ this mode. Only exact loopback ARTEX proxy endpoints are accepted.
 
 \`\`\`text
 ARTEX_SHARED_BROWSER=true
+ARTEX_MANAGED_BROWSER_TIMEOUT_SECONDS=600
 ARTEX_MANAGED_BROWSER_TASK_IDS=42,43
 ARTEX_MANAGED_BROWSER_ORIGINS_T42=https://app.example.test,https://idp.lab.example.test
 ARTEX_MANAGED_BROWSER_ORIGINS_T43=https://another-lab.example.test
@@ -203,6 +204,13 @@ exact-origin request checks and bounded per-run request budget as standalone
 mode. Human challenges are not bypassed: use ARTEX's normal
 \`ask_operator\` handoff and shared-browser control. A disconnected/expired
 lease fails the tool rather than launching an unmanaged browser.
+
+The server-managed browser defaults to a **600-second** hard deadline
+(previously 120 seconds) to accommodate multiple test roles and protected
+routes. Operators may set `ARTEX_MANAGED_BROWSER_TIMEOUT_SECONDS` from
+120 through 1800; invalid values fail closed. The deadline still cancels
+a stuck runner and revokes its CDP access. It does not increase network
+request allowances or permit CAPTCHA bypasses.
 
 **Limitations:** The server-managed browser tool is only available when the
 operator enables it. It has not yet been proven against external identity
