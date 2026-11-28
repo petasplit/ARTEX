@@ -165,9 +165,9 @@ func readBrowserCoverage(dataDir, taskID string) browserCoverageResponse {
 				for _, item := range assessment.APIEndpoints {
 					if item.URL != "" && item.PassiveOnly &&
 						(item.Method == "GET" || item.Method == "POST" ||
-						item.Method == "PUT" || item.Method == "PATCH" ||
-						item.Method == "DELETE" || item.Method == "HEAD" ||
-						item.Method == "OPTIONS") {
+							item.Method == "PUT" || item.Method == "PATCH" ||
+							item.Method == "DELETE" || item.Method == "HEAD" ||
+							item.Method == "OPTIONS") {
 						row.APIEndpointsObserved++
 					}
 				}
