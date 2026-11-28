@@ -24,13 +24,13 @@ func offlineNativeBrowserSummary(root string, taskID int64, env dataEnvelope) st
 		return ""
 	}
 	var progress struct {
-		Schema      int    `json:"schema"`
-		Runner      string `json:"runner"`
-		Calls       int    `json:"calls"`
-		Denied      int    `json:"denied"`
-		Limit       int    `json:"limit"`
-		LastAction  string `json:"last_action"`
-		LastState   string `json:"last_state"`
+		Schema     int    `json:"schema"`
+		Runner     string `json:"runner"`
+		Calls      int    `json:"calls"`
+		Denied     int    `json:"denied"`
+		Limit      int    `json:"limit"`
+		LastAction string `json:"last_action"`
+		LastState  string `json:"last_state"`
 	}
 	if json.Unmarshal(data, &progress) != nil || progress.Schema != 1 ||
 		progress.Runner != "artex-native-mcp-v1" ||
