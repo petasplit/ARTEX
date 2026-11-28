@@ -61,6 +61,24 @@ class BrowserPolicyTests(unittest.TestCase):
         ledger.visit("admin","/settings",authenticated=True)
         self.assertTrue(ledger.report()["coverage_complete"])
 
+    def test_discovered_routes_are_not_automatically_covered(self):
+        ledger=new_ledger(validate_plan(BASE))
+        ledger.mark_session("member","authenticated")
+        ledger.visit("member","/settings",authenticated=True)
+        ledger.visit("member","/dashboard",authenticated=True)
+        ledger.discover("/account/billing", protected=True)
+        report=ledger.report()
+        self.assertFalse(report["coverage_complete"])
+        self.assertTrue(any(g["kind"]=="discovered_route_unvisited"
+                            for g in report["gaps"]))
+
+    def test_no_protected_routes_no_complete_claim(self):
+        plan={**BASE, "protected_paths": []}
+        ledger=new_ledger(validate_plan(plan))
+        ledger.mark_session("member","authenticated")
+        ledger.visit("member","/dashboard",authenticated=True)
+        self.assertFalse(ledger.report()["coverage_complete"])
+
     def test_request_budget_deny(self):
         ledger=new_ledger(validate_plan({**BASE,"max_requests":1}))
         self.assertTrue(ledger.request("https://app.example.test/home"))
