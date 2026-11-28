@@ -127,6 +127,15 @@ def main() -> None:
         source, digest = _load_bounded(args.input, MAX_EVIDENCE)
         manifest = observations = None
         hashes = {}
+        # The ARTEX worker bridge passes only --input and --out. Reuse
+        # its exact task/intent-local evidence filenames automatically.
+        # Missing one of the pair remains an evidence gap, not a fake score.
+        if args.mutation_manifest is None and args.observations is None:
+            local_manifest = args.input.parent / "mutation-manifest.json"
+            local_observations = args.input.parent / "response-observations.json"
+            if local_manifest.exists() and local_observations.exists():
+                args.mutation_manifest, args.observations = (
+                    local_manifest, local_observations)
         if bool(args.mutation_manifest) != bool(args.observations):
             raise ValueError("paired_mutation_evidence_required")
         if args.mutation_manifest is not None:
