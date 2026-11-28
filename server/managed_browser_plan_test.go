@@ -45,6 +45,30 @@ func TestManagedBrowserTestCredentialAllowlist(t *testing.T) {
 	}
 }
 
+func TestManagedBrowserVaultConfinedToIntent(t *testing.T) {
+	var plan managedBrowserPlan
+	plan.SessionVault.Enabled = true
+	for _, path := range []string{"../other-task", "/tmp/other", "C:\\other", ""} {
+		plan.SessionVault.Directory = path
+		if managedBrowserVaultConfined(plan) {
+			t.Fatalf("managed runner accepted external vault path %q", path)
+		}
+	}
+	plan.SessionVault.Directory = "browser-vault"
+	if !managedBrowserVaultConfined(plan) {
+		t.Fatal("dedicated intent vault path rejected")
+	}
+	plan.SessionVault.Directory = "./browser-vault"
+	if !managedBrowserVaultConfined(plan) {
+		t.Fatal("normalized relative vault path rejected")
+	}
+	plan.SessionVault.Enabled = false
+	plan.SessionVault.Directory = "../unused"
+	if !managedBrowserVaultConfined(plan) {
+		t.Fatal("disabled vault should not require a directory")
+	}
+}
+
 func TestManagedBrowserVaultDerivesDistinctTaskKeys(t *testing.T) {
 	var plan managedBrowserPlan
 	if err := json.Unmarshal([]byte(`{
