@@ -1,0 +1,212 @@
+"""Pure scope, route-ledger and assessment functions for authenticated Playwright runs.
+
+This module never opens a network connection or reads credentials.
+"""
+from __future__ import annotations
+import json
+from collections import deque
+from dataclasses import dataclass, field
+from urllib.parse import urljoin, urlsplit, urlunsplit
+
+MAX_ROLES = 6
+MAX_PAGES_PER_ROLE = 80
+MAX_REQUESTS = 1000
+MAX_LINKS_PER_PAGE = 40
+
+
+def canonical(raw: str, base: str, origins: set[str]) -> str | None:
+    """Fail closed: exact scheme+host+port matching; never persist query secrets."""
+    if not isinstance(raw, str) or len(raw) > 4096:
+        return None
+    try:
+        joined = urlsplit(urljoin(base, raw))
+        if joined.scheme not in ("http", "https") or not joined.hostname:
+            return None
+        if joined.username is not None or joined.password is not None:
+            return None
+        host = joined.hostname.lower().rstrip(".")
+        # urlsplit.port raises on malformed port.
+        port = joined.port
+        scheme = joined.scheme.lower()
+        authority = host
+        if ":" in host and not host.startswith("["):
+            authority = f"[{host}]"
+        if port is not None:
+            authority = f"{authority}:{port}"
+        origin = f"{scheme}://{authority}"
+        if origin not in origins:
+            return None
+        path = joined.path or "/"
+        if not path.startswith("/"):
+            return None
+        return urlunsplit((scheme, authority, path, "", ""))
+    except (ValueError, UnicodeError):
+        return None
+
+
+def validate_plan(plan: dict) -> dict:
+    if not isinstance(plan, dict):
+        raise ValueError("plan must be a JSON object")
+    origins = plan.get("allowed_origins")
+    if not isinstance(origins, list) or not origins or len(origins) > 16:
+        raise ValueError("1-16 exact allowed_origins required")
+    verified = set()
+    for origin in origins:
+        if not isinstance(origin, str):
+            raise ValueError("origin must be a string")
+        try:
+            u = urlsplit(origin)
+            if u.scheme not in ("http", "https") or not u.hostname or u.path not in ("", "/") or u.query or u.fragment or u.username:
+                raise ValueError("invalid origin")
+            normalized = canonical("/", origin, {origin.rstrip("/")})
+            if normalized is None:
+                raise ValueError("invalid origin")
+            verified.add(origin.rstrip("/").lower())
+        except ValueError as e:
+            raise ValueError("invalid allowed origin") from e
+    base = plan.get("base_url")
+    if not isinstance(base, str) or canonical(base, base, verified) is None:
+        raise ValueError("base_url must be inside exact allowed_origins")
+    roles = plan.get("roles")
+    if not isinstance(roles, list) or not 1 <= len(roles) <= MAX_ROLES:
+        raise ValueError("1-6 test roles required")
+    names = set()
+    for role in roles:
+        if not isinstance(role, dict) or not isinstance(role.get("id"), str):
+            raise ValueError("each role needs id")
+        ident = role["id"]
+        if not ident or len(ident) > 40 or not all(c.isalnum() or c in "_-" for c in ident):
+            raise ValueError("invalid role id")
+        if ident in names:
+            raise ValueError("duplicate role id")
+        names.add(ident)
+        for key in ("login_url", "authenticated_selector"):
+            if not isinstance(role.get(key), str) or not role[key]:
+                raise ValueError(f"role {ident} missing {key}")
+        if canonical(role["login_url"], base, verified) is None:
+            raise ValueError("login URL out of scope")
+        for key in ("username_selector", "password_selector", "submit_selector", "username_env", "password_env"):
+            if not isinstance(role.get(key), str) or not role[key]:
+                raise ValueError(f"role {ident} missing {key}")
+        for secret in ("username_env", "password_env", "otp_env"):
+            if secret in role and not str(role[secret]).startswith("ARTEX_TEST_"):
+                raise ValueError("test credentials must be named via ARTEX_TEST_* environment variables")
+    page_limit = plan.get("max_pages_per_role", 20)
+    requests = plan.get("max_requests", 200)
+    delay = plan.get("min_delay_ms", 250)
+    if not isinstance(page_limit, int) or not 1 <= page_limit <= MAX_PAGES_PER_ROLE:
+        raise ValueError("max_pages_per_role outside bounds")
+    if not isinstance(requests, int) or not 1 <= requests <= MAX_REQUESTS:
+        raise ValueError("max_requests outside bounds")
+    if not isinstance(delay, int) or not 100 <= delay <= 10000:
+        raise ValueError("min_delay_ms outside bounds")
+    seed_paths = plan.get("seed_paths", [])
+    protected_paths = plan.get("protected_paths", [])
+    if not isinstance(seed_paths, list) or not isinstance(protected_paths, list):
+        raise ValueError("paths must be arrays")
+    if len(seed_paths) > 80 or len(protected_paths) > 80:
+        raise ValueError("too many paths")
+    for path in [*seed_paths, *protected_paths]:
+        if not isinstance(path, str) or canonical(path, base, verified) is None:
+            raise ValueError("out-of-scope route")
+    return {"base": canonical(base, base, verified), "origins": verified,
+            "roles": roles, "seed_paths": seed_paths, "protected_paths": protected_paths,
+            "max_pages_per_role": page_limit, "max_requests": requests,
+            "min_delay_ms": delay}
+
+
+@dataclass
+class RouteLedger:
+    base: str
+    origins: set[str]
+    expected_roles: list[str]
+    declared_protected: set[str] = field(default_factory=set)
+    routes: dict = field(default_factory=dict)
+    sessions: dict = field(default_factory=dict)
+    requests: int = 0
+    denied_requests: int = 0
+    max_requests: int = 200
+
+    def discover(self, url: str, *, protected: bool = False) -> str | None:
+        url = canonical(url, self.base, self.origins)
+        if url is None:
+            return None
+        item = self.routes.setdefault(url, {
+            "url": url, "discovered": True, "visited": False,
+            "visited_authenticated": False, "requires_auth": False,
+            "role_visits": {}, "network_observed": False,
+        })
+        if protected or url in self.declared_protected:
+            item["requires_auth"] = True
+        return url
+
+    def request(self, url: str) -> bool:
+        allowed = canonical(url, self.base, self.origins) is not None
+        if not allowed or self.requests >= self.max_requests:
+            self.denied_requests += 1
+            return False
+        self.requests += 1
+        return True
+
+    def mark_session(self, role: str, state: str, blocker: str = "") -> None:
+        if role not in self.expected_roles:
+            raise ValueError("undeclared role")
+        if state not in ("authenticated", "blocked", "expired", "unknown"):
+            raise ValueError("invalid session state")
+        self.sessions[role] = {"role": role, "state": state, "blocker": blocker[:120]}
+
+    def visit(self, role: str, url: str, *, authenticated: bool) -> None:
+        if role not in self.expected_roles:
+            raise ValueError("undeclared role")
+        clean = self.discover(url)
+        if clean is None:
+            return
+        # Only observed page navigation is a visit, not a HAR/network request.
+        row = self.routes[clean]
+        row["visited"] = True
+        row["role_visits"][role] = {"authenticated": bool(authenticated)}
+        if authenticated and self.sessions.get(role, {}).get("state") == "authenticated":
+            row["visited_authenticated"] = True
+
+    def report(self) -> dict:
+        all_roles = self.expected_roles
+        gaps = []
+        for role in all_roles:
+            state = self.sessions.get(role, {}).get("state", "unknown")
+            if state != "authenticated":
+                gaps.append({"kind": "login_unverified", "role": role})
+            for url, item in self.routes.items():
+                if not item["requires_auth"]:
+                    continue
+                verified = bool(item["role_visits"].get(role, {}).get("authenticated"))
+                if not verified:
+                    gaps.append({"kind": "protected_route_unvisited", "role": role, "route": url})
+        return {
+            "schema": 1, "runner": "artex-playwright-python-v1",
+            "allowed_hosts": sorted({urlsplit(o).hostname for o in self.origins}),
+            "roles_expected": list(all_roles),
+            "sessions": [self.sessions.get(role, {"role": role, "state": "unknown", "blocker": ""})
+                         for role in all_roles],
+            "routes": sorted(self.routes.values(), key=lambda x: x["url"]),
+            "request_budget": {"used": self.requests, "max": self.max_requests,
+                               "denied": self.denied_requests},
+            "gaps": gaps[:240],
+            "coverage_complete": bool(all_roles and self.routes and not gaps),
+            "secure_verdict": None,
+            "findings": [], "artifacts": [], "baseline": [], "negative_controls": [],
+            "note": "Authenticated navigation coverage is not a security-test result.",
+        }
+
+
+def new_ledger(settings: dict) -> RouteLedger:
+    ledger = RouteLedger(base=settings["base"], origins=settings["origins"],
+                         expected_roles=[r["id"] for r in settings["roles"]],
+                         max_requests=settings["max_requests"])
+    for url in settings["protected_paths"]:
+        clean = canonical(url, ledger.base, ledger.origins)
+        if clean:
+            ledger.declared_protected.add(clean)
+            ledger.discover(clean, protected=True)
+    for url in settings["seed_paths"]:
+        ledger.discover(url)
+    return ledger
