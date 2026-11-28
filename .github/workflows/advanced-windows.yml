@@ -37,6 +37,10 @@ jobs:
       - name: Test native agent integration
         run: |
           go test ./agent -run 'Test(AdaptiveTestingGuide|OfflineSpecialistReview|SpecialistReviewRequiresOptIn|ExplicitAuthenticatedCoverageGoal|BrowserCheckpointComplete|AuthenticatedCoverageGoalGate|OfflineBrowserProgressSummaries|OfflineBrowserProgressMalformedIgnored)$' -count=1
+      - name: Test browser coverage API and source formatting
+        run: |
+          test -z "$(gofmt -l server/browser_coverage_api.go server/browser_coverage_api_test.go)"
+          go test ./server -run '^TestReadBrowserCoverage' -count=1
       - name: Frontend static export
         working-directory: web
         run: |
