@@ -5,6 +5,7 @@ package agent
 // browser plan, and why a route inventory is not a security conclusion.
 func authenticatedBrowserGuide() string {
 	return "\n\n**Authenticated browser coverage (when a test-account plan is provided):**\n" +
+		"- If ARTEX's native shared browser MCP is active, prefer its lease-protected browser tools for interactive login, screenshots and operator handoff instead of launching a second competing Chromium for the same task. Its browser tool-call quota is shared across worker intents and reported separately from HTTP request volume. Do not use unmanaged direct CDP connections.\n" +
 		"- If this intent requires authenticated routes, look for a task-local browser-plan.json. Use the authenticated-browser-engine skill only when an operator-provided plan names exact authorized origins, test roles, and credential environment-variable names. Do not invent account credentials or widen the scope.\n" +
 		"- First run the engine in --validate-only mode. Use the existing guarded Bash tool to launch the browser runner, not a raw unmanaged network subprocess. Preserve ARTEX's current scope and request constraints.\n" +
 		"- Each role gets a fresh browser context. A successful login marker is not enough: visit declared protected routes and record each role's navigation in assessment-input.json in this intent's work directory.\n" +
