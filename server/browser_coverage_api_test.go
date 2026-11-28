@@ -34,6 +34,11 @@ func TestReadBrowserCoverageSanitized(t *testing.T) {
 			{"role": "admin", "state": "blocked", "blocker": "mfa"},
 		},
 		"routes": []map[string]any{{"url": "https://private.example/settings?session=secret"}},
+		"api_endpoints": []map[string]any{
+			{"method": "GET", "url": "https://private.example/api?token=SECRET", "passive_only": true, "cookie": "MUST_NOT_LEAK"},
+			{"method": "TRACE", "url": "https://private.example/api", "passive_only": true},
+			{"method": "POST", "url": "https://private.example/api", "passive_only": false},
+		},
 		"gaps":   []map[string]any{{"kind": "route_unvisited", "url": "secret"}},
 		"cookie": "MUST_NOT_LEAK",
 	}
@@ -56,6 +61,7 @@ func TestReadBrowserCoverageSanitized(t *testing.T) {
 	item := got.Intents[0]
 	if item.Stage != "route_visited" || item.Requests != 19 ||
 		item.AuthenticatedRoles != 1 || item.ExpectedRoles != 2 ||
+		item.APIEndpointsObserved != 1 ||
 		item.OutstandingGaps != 1 || item.CoverageComplete {
 		t.Fatalf("unexpected sanitized view: %+v", item)
 	}
