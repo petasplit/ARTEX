@@ -117,8 +117,8 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 				// ARTEX's server-owned shared Chromium. Do not launch a private
 				// playwright-mcp when the shared browser is off or failed to start:
 				// that would bypass the browser MCP call ledger entirely.
-				if isBrowserMCP && browserTracker.RequiresSharedBrowser() && !shared {
-					log.Printf("[browser] shared browser required by ARTEX_NATIVE_BROWSER_TOOL_LIMIT; private browser fallback denied")
+				if denyUnaccountedPlaywrightMCP(m, browserTracker, shared) {
+					log.Printf("[browser] native browser quota requires ARTEX shared browser; unmetered Playwright MCP denied: %s", m.Name)
 					_ = pg.UpdateMCPHealth(m.ID, false, "native browser quota requires server-managed shared browser")
 					continue
 				}
