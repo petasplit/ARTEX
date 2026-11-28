@@ -202,15 +202,16 @@ def run(plan: dict, progress: ProgressRecorder | None = None, *, managed: bool =
             ledger.discover(url, protected=protected)
 
     def emit(role: str, stage: str, blocker: str = "") -> None:
-        if progress is None:
-            return
-        progress.record(
-            role, stage, requests=ledger.requests, discovered=len(ledger.routes),
-            visited=sum(
-                bool(item["visited"]) if role == "system"
-                else role in item["role_visits"]
-                for item in ledger.routes.values()),
-            blocker=blocker)
+        if progress is not None:
+            progress.record(
+                role, stage, requests=ledger.requests, discovered=len(ledger.routes),
+                visited=sum(
+                    bool(item["visited"]) if role == "system"
+                    else role in item["role_visits"]
+                    for item in ledger.routes.values()),
+                blocker=blocker)
+        # Checkpoint persistence is independent of the optional live progress
+        # recorder: an interrupted Python API caller must still keep evidence.
         if checkpoint_path is not None:
             snap = ledger.report()
             snap["scope_digest"] = digest
