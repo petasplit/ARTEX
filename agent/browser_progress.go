@@ -43,15 +43,15 @@ func offlineBrowserProgressSummaries(base string, taskID int64, env dataEnvelope
 			continue
 		}
 		var checkpoint struct {
-			Schema int `json:"schema"`
+			Schema int    `json:"schema"`
 			Runner string `json:"runner"`
-			State string `json:"state"`
+			State  string `json:"state"`
 			Events []struct {
-				Role string `json:"role"`
-				Stage string `json:"stage"`
-				Requests int `json:"requests"`
-				Discovered int `json:"routes_discovered"`
-				Visited int `json:"routes_visited"`
+				Role       string `json:"role"`
+				Stage      string `json:"stage"`
+				Requests   int    `json:"requests"`
+				Discovered int    `json:"routes_discovered"`
+				Visited    int    `json:"routes_visited"`
 			} `json:"events"`
 		}
 		if json.Unmarshal(body, &checkpoint) != nil ||
