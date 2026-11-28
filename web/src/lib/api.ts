@@ -470,6 +470,17 @@ export const api = {
       total_requests: number;
       outstanding_gaps: number;
       complete_intents: number;
+      native_browser?: {
+        schema: number;
+        runner: string;
+        calls: number;
+        denied: number;
+        limit: number;
+        intent_id: number;
+        last_action: "read" | "navigate" | "interact" | "none";
+        last_state: "allowed" | "gate_blocked" | "quota_blocked";
+        updated_at_unix: number;
+      };
       intents: {
         intent_id: number;
         state: "unknown" | "running" | "finished";
