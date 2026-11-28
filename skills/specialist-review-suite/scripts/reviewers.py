@@ -19,6 +19,8 @@ ROLE_IDS = (
     "evidence-provenance-auditor", "finding-readiness-judge",
     "session-continuity-auditor", "rate-budget-auditor",
     "regression-auditor", "report-integrity-reviewer",
+    "authenticated-flow-analyst", "passive-api-reconciler",
+    "universal-quota-auditor", "verification-consistency-judge",
 )
 
 
@@ -180,6 +182,80 @@ def check_report(doc: dict) -> dict:
             "blockers": []}
 
 
+def check_authenticated_flows(doc: dict) -> dict:
+    """Track declared roles and verified login, never infer authentication."""
+    expected = [r for r in _list(doc, "roles_expected") if isinstance(r, str)]
+    sessions = {s.get("role"): s for s in _list(doc, "sessions")
+                if isinstance(s, dict) and isinstance(s.get("role"), str)}
+    missing = [r for r in expected
+               if sessions.get(r, {}).get("state") != "authenticated"]
+    gaps = (["no_declared_test_roles"] if not expected else [])
+    if missing:
+        gaps.append("auth_flow_unverified_roles:" + str(len(missing)))
+    return {"status": "gap" if gaps else "reviewed",
+            "gaps": gaps, "blockers": [],
+            "metrics": {"declared": len(expected), "unverified": len(missing)}}
+
+
+def check_passive_api(doc: dict) -> dict:
+    """Treat authenticated XHR inventory as a lead, not an access test."""
+    rows = _list(doc, "api_endpoints")
+    allowed = set(str(x).lower() for x in _list(doc, "allowed_hosts"))
+    invalid = 0
+    for row in rows:
+        if not isinstance(row, dict) or row.get("passive_only") is not True:
+            invalid += 1
+            continue
+        try:
+            p = urlsplit(str(row.get("url", "")))
+            if (p.scheme not in ("http", "https") or
+                    not p.hostname or p.hostname.lower() not in allowed or
+                    p.query or p.fragment or p.username or p.password or
+                    row.get("method") not in {"GET", "POST", "PATCH", "PUT",
+                                               "DELETE", "HEAD", "OPTIONS"}):
+                invalid += 1
+        except ValueError:
+            invalid += 1
+    gaps = ["passive_api_inventory_invalid_or_out_of_scope"] if invalid else []
+    return {"status": "gap" if gaps else "reviewed",
+            "gaps": gaps, "blockers": [],
+            "metrics": {"passive_routes": len(rows), "invalid": invalid},
+            "note": "Observation of an API endpoint does not prove other-role access"}
+
+
+def check_universal_quota(doc: dict) -> dict:
+    """Only mark a platform-wide quota if egress enforcement is attested.
+
+    Python's HTTP counter and native MCP tool-call counter are not the same
+    measurement. A proxy without forced routing is not universal enforcement.
+    """
+    q = doc.get("universal_network_quota")
+    valid = (isinstance(q, dict) and q.get("enforced") is True and
+             q.get("all_network_tools_gated") is True and
+             q.get("direct_egress_blocked") is True and
+             type(q.get("used")) is int and type(q.get("limit")) is int and
+             0 <= q["used"] <= q["limit"] <= 10000000)
+    return {"status": "reviewed" if valid else "gap",
+            "gaps": [] if valid else ["universal_network_quota_not_verified"],
+            "blockers": [],
+            "metrics": {"all_tool_boundary_verified": valid}}
+
+
+def check_verification_consistency(doc: dict) -> dict:
+    """Audit mutually contradictory security assertions."""
+    findings = [f for f in _list(doc, "findings") if isinstance(f, dict)]
+    bad = sum((f.get("verified") is True and
+               not (f.get("baseline_id") and f.get("proof_id") and
+                    f.get("negative_control_id") and
+                    f.get("impact_observed") is True)) for f in findings)
+    gaps = ["finding_claim_missing_independent_controls:" + str(bad)] if bad else []
+    if doc.get("secure_verdict") not in (None, False):
+        gaps.append("unsubstantiated_secure_verdict")
+    return {"status": "gap" if gaps else "reviewed",
+            "gaps": gaps, "blockers": [],
+            "metrics": {"contradictory_claims": bad}}
+
+
 ROLES = {
     "scope-guardian": check_scope,
     "authentication-auditor": check_auth,
@@ -193,6 +269,10 @@ ROLES = {
     "rate-budget-auditor": check_budget,
     "regression-auditor": check_regression,
     "report-integrity-reviewer": check_report,
+    "authenticated-flow-analyst": check_authenticated_flows,
+    "passive-api-reconciler": check_passive_api,
+    "universal-quota-auditor": check_universal_quota,
+    "verification-consistency-judge": check_verification_consistency,
 }
 
 
