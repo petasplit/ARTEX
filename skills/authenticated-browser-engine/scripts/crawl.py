@@ -112,6 +112,20 @@ def _login(page, role: dict, ledger, base: str, timeout_ms: int) -> bool:
         return False
 
 
+_EXCLUDED_ACTION_SEGMENTS = frozenset({
+    "logout", "signout", "delete", "destroy", "remove", "pay",
+    "purchase", "checkout", "revoke", "terminate", "unsubscribe", "cancel"
+})
+
+
+def _safe_discovered_navigation(url: str) -> bool:
+    # A GET navigation can still cause state changes on badly designed sites.
+    # Skip action-shaped paths even with general discovery approval.
+    from urllib.parse import urlsplit
+    segments = {part.lower() for part in urlsplit(url).path.split("/") if part}
+    return segments.isdisjoint(_EXCLUDED_ACTION_SEGMENTS)
+
+
 def _collect_links(page, cap: int) -> list[str]:
     try:
         # Hardcoded read-only DOM expression; never execute remote content as a script.
@@ -197,8 +211,13 @@ def run(plan: dict) -> dict:
                                 break
                             ledger.visit(role["id"], current, authenticated=True)
                             for href in _collect_links(page, cap_links):
-                                normalized = ledger.discover(href)
-                                if normalized and normalized not in seen and normalized not in pending:
+                                normalized = ledger.discover(href, protected=True)
+                                # Newly discovered links are inventory only unless
+                                # the operator explicitly authorizes navigation.
+                                approved = (plan.get("crawl_discovered_links") is True and
+                                            plan.get("operator_approved_link_navigation") is True)
+                                if (approved and normalized and _safe_discovered_navigation(normalized)
+                                        and normalized not in seen and normalized not in pending):
                                     pending.append(normalized)
                         except Exception:
                             # A navigation error is a coverage gap, not a negative
