@@ -73,6 +73,27 @@ func newNativeBrowserTracker(root string) *nativeBrowserTracker {
 	}
 }
 
+// One process-level tracker is shared by browser MCP wrappers and the
+// operator-approved managed browser-plan host tool. Separate per-worker
+// caches could otherwise oversubscribe the same durable task limit.
+var nativeBrowserTrackers sync.Map
+
+func sharedNativeBrowserTracker(root string) *nativeBrowserTracker {
+	if root == "" {
+		return newNativeBrowserTracker(root)
+	}
+	absolute, err := filepath.Abs(root)
+	if err != nil {
+		return newNativeBrowserTracker(root)
+	}
+	if saved, ok := nativeBrowserTrackers.Load(absolute); ok {
+		return saved.(*nativeBrowserTracker)
+	}
+	candidate := newNativeBrowserTracker(absolute)
+	saved, _ := nativeBrowserTrackers.LoadOrStore(absolute, candidate)
+	return saved.(*nativeBrowserTracker)
+}
+
 func nativeBrowserToolAction(tool string) string {
 	switch {
 	case browserToolIsReadOnly(tool):
