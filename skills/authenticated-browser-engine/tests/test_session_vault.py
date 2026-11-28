@@ -39,6 +39,16 @@ class VaultTests(unittest.TestCase):
         self.assertEqual(restore(self.folder, BASE, ORIGINS, "member"), STATE)
         self.assertIsNone(restore(self.folder, BASE, ORIGINS, "admin"))
 
+    def test_stale_temp_file_does_not_break_encrypted_save(self):
+        self.folder.mkdir(parents=True, exist_ok=True)
+        # A previous process could be terminated before removing this file.
+        leftover = self.folder / ("session-" +
+            __import__("hashlib").sha256(b"member").hexdigest()[:24] + ".vault.tmp")
+        leftover.write_text("STALE", encoding="utf-8")
+        store(self.folder, BASE, ORIGINS, "member", STATE)
+        self.assertEqual(restore(self.folder, BASE, ORIGINS, "member"), STATE)
+        self.assertEqual(leftover.read_text("utf-8"), "STALE")
+
     def test_scope_aad_refuses_cross_origin(self):
         store(self.folder, BASE, ORIGINS, "member", STATE)
         with self.assertRaises(SessionVaultError):
