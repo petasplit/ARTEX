@@ -21,6 +21,7 @@ type browserCoverageIntent struct {
 	Requests           int    `json:"requests"`
 	RoutesDiscovered   int    `json:"routes_discovered"`
 	RoutesVisited      int    `json:"routes_visited"`
+	APIEndpointsObserved int `json:"api_endpoints_observed"`
 	ExpectedRoles      int    `json:"expected_roles"`
 	AuthenticatedRoles int    `json:"authenticated_roles"`
 	OutstandingGaps    int    `json:"outstanding_gaps"`
@@ -145,6 +146,11 @@ func readBrowserCoverage(dataDir, taskID string) browserCoverageResponse {
 					Authenticated bool `json:"authenticated"`
 				} `json:"role_visits"`
 			} `json:"routes"`
+			APIEndpoints []struct {
+				Method      string `json:"method"`
+				URL         string `json:"url"`
+				PassiveOnly bool   `json:"passive_only"`
+			} `json:"api_endpoints"`
 			Gaps          []json.RawMessage `json:"gaps"`
 			RequestBudget struct {
 				Used int `json:"used"`
@@ -153,6 +159,19 @@ func readBrowserCoverage(dataDir, taskID string) browserCoverageResponse {
 		hasAssessment := boundedRegularJSON(filepath.Join(base, "assessment-input.json"), 4<<20, &assessment)
 		if hasAssessment && assessment.Schema == 1 &&
 			assessment.Runner == "artex-playwright-python-v1" {
+			// Passively seen API calls are discovery only, not coverage.
+			// Expose counts, never URLs or request data, in the dashboard.
+			if len(assessment.APIEndpoints) <= 160 {
+				for _, item := range assessment.APIEndpoints {
+					if item.URL != "" && item.PassiveOnly &&
+						(item.Method == "GET" || item.Method == "POST" ||
+						item.Method == "PUT" || item.Method == "PATCH" ||
+						item.Method == "DELETE" || item.Method == "HEAD" ||
+						item.Method == "OPTIONS") {
+						row.APIEndpointsObserved++
+					}
+				}
+			}
 			row.ExpectedRoles = len(assessment.RolesExpected)
 			expected := map[string]bool{}
 			for _, role := range assessment.RolesExpected {
