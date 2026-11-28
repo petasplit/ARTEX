@@ -182,6 +182,7 @@ class RouteLedger:
     requests: int = 0
     denied_requests: int = 0
     max_requests: int = 200
+    reserve_shared_request: object = None
 
     def discover(self, url: str, *, protected: bool = False) -> str | None:
         url = canonical(url, self.base, self.origins)
@@ -201,6 +202,16 @@ class RouteLedger:
         if not allowed or self.requests >= self.max_requests:
             self.denied_requests += 1
             return False
+        # This request is about to be forwarded. Require an atomic reservation
+        # from the same task-level ledger that ARTEX's Go HTTP paths use.
+        if self.reserve_shared_request is not None:
+            try:
+                if not self.reserve_shared_request():
+                    self.denied_requests += 1
+                    return False
+            except Exception:
+                self.denied_requests += 1
+                return False
         self.requests += 1
         return True
 
