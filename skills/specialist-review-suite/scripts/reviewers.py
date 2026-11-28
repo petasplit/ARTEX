@@ -59,14 +59,32 @@ def check_routes(doc: dict) -> dict:
     routes = [r for r in _list(doc, "routes") if isinstance(r, dict)]
     missing = [str(r.get("url", "?"))[:120] for r in routes if r.get("discovered") and not r.get("visited")]
     protected = [r for r in routes if r.get("requires_auth")]
-    protected_missing = [r for r in protected if not r.get("visited_authenticated")]
+    expected_roles = [r for r in _list(doc, "roles_expected") if isinstance(r, str)]
     gaps = ["unvisited:" + p for p in missing[:15]]
-    gaps.extend("authenticated_visit_missing:" + str(r.get("url", "?"))[:80] for r in protected_missing[:15])
+    missing_matrix = 0
+    if expected_roles:
+        for route in protected:
+            visits = route.get("role_visits", {})
+            if not isinstance(visits, dict):
+                visits = {}
+            for role in expected_roles:
+                row = visits.get(role, {})
+                if not isinstance(row, dict) or row.get("authenticated") is not True:
+                    missing_matrix += 1
+                    if len(gaps) < 35:
+                        gaps.append("authenticated_role_visit_missing:" + role + ":" +
+                                    str(route.get("url", "?"))[:80])
+    else:
+        for route in protected:
+            if not route.get("visited_authenticated"):
+                missing_matrix += 1
+                gaps.append("authenticated_visit_missing:" + str(route.get("url", "?"))[:80])
     if not routes:
         gaps.append("no_route_inventory")
     return {"status": "gap" if gaps else "reviewed", "gaps": gaps, "blockers": [],
             "metrics": {"routes": len(routes), "unvisited": len(missing),
-                        "protected_unverified": len(protected_missing)}}
+                        "protected_unverified": missing_matrix,
+                        "declared_roles": len(expected_roles)}}
 
 
 def check_js(doc: dict) -> dict:
