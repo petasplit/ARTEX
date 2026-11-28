@@ -78,9 +78,11 @@ func TestAuthenticatedCoverageGoalGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	report := map[string]any{
-		"schema": 1, "runner": "artex-playwright-python-v1",
+		"schema":            1,
+		"runner":            "artex-playwright-python-v1",
 		"generated_at_unix": time.Now().Unix(),
-		"coverage_complete": true, "roles_expected": []string{"member"},
+		"coverage_complete": true,
+		"roles_expected":    []string{"member"},
 		"sessions": []map[string]any{{"role": "member", "state": "authenticated"}},
 		"routes": []map[string]any{{
 			"url":           "https://lab.example.test/settings",
