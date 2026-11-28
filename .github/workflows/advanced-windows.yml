@@ -25,6 +25,7 @@ jobs:
           cache: true
       - name: Go formatting diagnostics
         run: |
+          gofmt -d server/managed_browser_plan.go server/managed_browser_plan_test.go server/orchestration.go
           test -z "$(gofmt -l agent/native_browser_progress.go agent/native_browser_progress_test.go server/native_browser_activity.go server/native_browser_activity_test.go server/sharedbrowser_guard.go server/assembly.go server/browser_coverage_api.go server/browser_coverage_api_test.go server/managed_browser_plan.go server/managed_browser_plan_test.go)"
       - name: Install vault test dependency
         run: python3 -m pip install cryptography
