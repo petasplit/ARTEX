@@ -15,26 +15,26 @@ import (
 )
 
 type browserCoverageIntent struct {
-	IntentID          int64  `json:"intent_id"`
-	Stage             string `json:"stage"`
-	State             string `json:"state"`
-	Requests          int    `json:"requests"`
-	RoutesDiscovered  int    `json:"routes_discovered"`
-	RoutesVisited     int    `json:"routes_visited"`
-	ExpectedRoles     int    `json:"expected_roles"`
-	AuthenticatedRoles int   `json:"authenticated_roles"`
-	OutstandingGaps   int    `json:"outstanding_gaps"`
-	CoverageComplete  bool   `json:"coverage_complete"`
-	Fresh             bool   `json:"fresh"`
+	IntentID           int64  `json:"intent_id"`
+	Stage              string `json:"stage"`
+	State              string `json:"state"`
+	Requests           int    `json:"requests"`
+	RoutesDiscovered   int    `json:"routes_discovered"`
+	RoutesVisited      int    `json:"routes_visited"`
+	ExpectedRoles      int    `json:"expected_roles"`
+	AuthenticatedRoles int    `json:"authenticated_roles"`
+	OutstandingGaps    int    `json:"outstanding_gaps"`
+	CoverageComplete   bool   `json:"coverage_complete"`
+	Fresh              bool   `json:"fresh"`
 }
 
 type browserCoverageResponse struct {
-	TaskID           string                  `json:"task_id"`
-	Available        bool                    `json:"available"`
-	Intents          []browserCoverageIntent `json:"intents"`
-	TotalRequests    int                     `json:"total_requests"`
-	OutstandingGaps  int                     `json:"outstanding_gaps"`
-	CompleteIntents  int                     `json:"complete_intents"`
+	TaskID          string                  `json:"task_id"`
+	Available       bool                    `json:"available"`
+	Intents         []browserCoverageIntent `json:"intents"`
+	TotalRequests   int                     `json:"total_requests"`
+	OutstandingGaps int                     `json:"outstanding_gaps"`
+	CompleteIntents int                     `json:"complete_intents"`
 }
 
 // boundedRegularJSON refuses symlinks and oversized files. The browser skill's
@@ -88,8 +88,8 @@ func readBrowserCoverage(dataDir, taskID string) browserCoverageResponse {
 		base := filepath.Join(root, d.Name())
 		row := browserCoverageIntent{IntentID: id, Stage: "not_started", State: "unknown"}
 		var progress struct {
-			Schema int `json:"schema"`
-			State string `json:"state"`
+			Schema int    `json:"schema"`
+			State  string `json:"state"`
 			Events []struct {
 				Stage      string `json:"stage"`
 				Requests   int    `json:"requests"`
@@ -110,17 +110,17 @@ func readBrowserCoverage(dataDir, taskID string) browserCoverageResponse {
 			}
 		}
 		var assessment struct {
-			Schema           int   `json:"schema"`
-			Runner           string `json:"runner"`
-			GeneratedAtUnix  int64 `json:"generated_at_unix"`
-			CoverageComplete bool  `json:"coverage_complete"`
+			Schema           int      `json:"schema"`
+			Runner           string   `json:"runner"`
+			GeneratedAtUnix  int64    `json:"generated_at_unix"`
+			CoverageComplete bool     `json:"coverage_complete"`
 			RolesExpected    []string `json:"roles_expected"`
 			Sessions         []struct {
-				Role string `json:"role"`
+				Role  string `json:"role"`
 				State string `json:"state"`
 			} `json:"sessions"`
-			Routes []json.RawMessage `json:"routes"`
-			Gaps []json.RawMessage `json:"gaps"`
+			Routes        []json.RawMessage `json:"routes"`
+			Gaps          []json.RawMessage `json:"gaps"`
 			RequestBudget struct {
 				Used int `json:"used"`
 			} `json:"request_budget"`
