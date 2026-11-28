@@ -17,8 +17,8 @@ func TestOfflineSpecialistReview(t *testing.T) {
 	v := map[string]any{
 		"schema": 1, "status": "review_needed",
 		"roles_executed": []string{"route-coverage-analyst"},
-		"gaps": []string{"authenticated_route_unvisited"},
-		"blockers": []string{"mfa_required"},
+		"gaps":           []string{"authenticated_route_unvisited"},
+		"blockers":       []string{"mfa_required"},
 		"secure_verdict": nil,
 	}
 	b, _ := json.Marshal(v)
