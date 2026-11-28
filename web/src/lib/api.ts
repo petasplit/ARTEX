@@ -483,7 +483,7 @@ export const api = {
       };
       intents: {
         intent_id: number;
-        state: "unknown" | "running" | "finished";
+        state: "unknown" | "running" | "finished" | "interrupted";
         stage: string;
         requests: number;
         routes_discovered: number;
