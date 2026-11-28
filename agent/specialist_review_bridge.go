@@ -133,12 +133,12 @@ func offlineSpecialistSummaries(base string, taskID int64, env dataEnvelope) str
 			continue
 		}
 		var report struct {
-			Schema       int      `json:"schema"`
-			Status       string   `json:"status"`
-			Roles        []string `json:"roles_executed"`
-			Gaps         []string `json:"gaps"`
-			Blockers     []string `json:"blockers"`
-			SecureVerdict any     `json:"secure_verdict"`
+			Schema        int      `json:"schema"`
+			Status        string   `json:"status"`
+			Roles         []string `json:"roles_executed"`
+			Gaps          []string `json:"gaps"`
+			Blockers      []string `json:"blockers"`
+			SecureVerdict any      `json:"secure_verdict"`
 		}
 		if json.Unmarshal(b, &report) != nil || report.Schema != 1 || report.SecureVerdict != nil {
 			continue
