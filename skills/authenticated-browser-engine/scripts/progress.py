@@ -1,0 +1,60 @@
+"""Bounded, privacy-safe progress checkpoints for authenticated browser runs."""
+from __future__ import annotations
+
+from collections import deque
+from datetime import datetime, timezone
+import os
+from pathlib import Path
+import json
+
+
+STAGES = frozenset({
+    "run_started", "role_started", "session_restored",
+    "login_verified", "role_blocked", "route_visited",
+    "role_completed", "run_finished",
+})
+
+
+class ProgressRecorder:
+    def __init__(self, path: Path):
+        self.path = path
+        self.events = deque(maxlen=32)
+        self.seq = 0
+
+    def record(self, role: str, stage: str, *, requests: int,
+               discovered: int, visited: int, blocker: str = "") -> None:
+        if stage not in STAGES:
+            raise ValueError("unknown browser progress stage")
+        if not isinstance(role, str) or len(role) > 40 or not all(
+            c.isalnum() or c in "_-" for c in role
+        ):
+            if role != "system":
+                raise ValueError("invalid progress role")
+        for value in (requests, discovered, visited):
+            if not isinstance(value, int) or value < 0 or value > 100000:
+                raise ValueError("invalid progress counter")
+        self.seq += 1
+        self.events.append({
+            "sequence": self.seq, "role": role, "stage": stage,
+            "requests": requests, "routes_discovered": discovered,
+            "routes_visited": visited,
+            # Only a bounded known blocker reason, not exception/user content.
+            "blocker": blocker[:60] if blocker and blocker.replace("_", "").isalnum() else "",
+        })
+        document = {
+            "schema": 1,
+            "runner": "artex-playwright-python-v1",
+            "state": "finished" if stage == "run_finished" else "running",
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "sequence": self.seq,
+            "events": list(self.events),
+        }
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        if tmp.is_symlink() or self.path.is_symlink():
+            raise ValueError("refusing progress symlink")
+        fd = os.open(tmp, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(document, f, separators=(",", ":"))
+            f.write("\n")
+        os.replace(tmp, self.path)
