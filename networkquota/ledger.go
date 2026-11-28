@@ -22,6 +22,7 @@ var (
 	ErrLimit  = errors.New("task network request quota exhausted")
 	ErrScope  = errors.New("task identity required for quota")
 	pool      sync.Map
+	initMu    sync.Mutex
 )
 
 const (
@@ -55,6 +56,8 @@ func Config() (string, int, bool, error) {
 }
 
 func database(path string) (*sql.DB, error) {
+	initMu.Lock()
+	defer initMu.Unlock()
 	if previous, found := pool.Load(path); found {
 		return previous.(*sql.DB), nil
 	}
