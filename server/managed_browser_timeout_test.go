@@ -8,8 +8,8 @@ import (
 func TestManagedBrowserTimeoutDefaultAndBounds(t *testing.T) {
 	for _, c := range []struct {
 		value string
-		want time.Duration
-		ok bool
+		want  time.Duration
+		ok    bool
 	}{
 		{"", 600*time.Second, true},
 		{"120", 120*time.Second, true},
