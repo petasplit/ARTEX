@@ -14,7 +14,8 @@ class MutationTests(unittest.TestCase):
     def test_multiple_contexts(self):
         for ctx in sorted(engine.CONTEXTS):
             with self.subTest(context=ctx):
-                values = engine.candidates("sample AZ 42", ctx, limit=24, depth=2)
+                seed = "café Å" if ctx == "unicode-text" else "sample AZ 42"
+                values = engine.candidates(seed, ctx, limit=24, depth=2)
                 self.assertTrue(values, ctx)
                 self.assertEqual(len(values), len({v["encoded"] for v in values}))
                 self.assertTrue(all(not v["is_security_finding"] for v in values))
