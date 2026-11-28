@@ -1,0 +1,125 @@
+package server
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+)
+
+func TestNativeBrowserToolLimit(t *testing.T) {
+	if n, err := nativeBrowserLimit("0"); err != nil || n != 0 {
+		t.Fatal("disabled limit rejected")
+	}
+	for _, s := range []string{"-1", "abc", "100001"} {
+		if _, err := nativeBrowserLimit(s); err == nil {
+			t.Fatalf("invalid limit accepted: %s", s)
+		}
+	}
+}
+
+func TestNativeBrowserTrackerPersistsAcrossWorkersAndRestart(t *testing.T) {
+	t.Setenv("ARTEX_NATIVE_BROWSER_TOOL_LIMIT", "3")
+	base := t.TempDir()
+	tracker := newNativeBrowserTracker(base)
+	for _, intentID := range []int64{11, 12, 13} {
+		ok, err := tracker.reserve(5, intentID, "mcp__browser__browser_navigate")
+		if err != nil || !ok {
+			t.Fatalf("reserve #%d: %v %v", intentID, ok, err)
+		}
+	}
+	restarted := newNativeBrowserTracker(base)
+	ok, err := restarted.reserve(5, 14, "mcp__browser__browser_snapshot")
+	if err != nil || ok {
+		t.Fatal("browser cap reset by new worker/restart")
+	}
+	path := filepath.Join(base, "tasks", "5", nativeBrowserProgressName)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state nativeBrowserProgress
+	if err := json.Unmarshal(data, &state); err != nil {
+		t.Fatal(err)
+	}
+	if state.Calls != 3 || state.Denied != 1 ||
+		state.LastState != "quota_blocked" || state.Limit != 3 {
+		t.Fatalf("unexpected shared browser quota: %+v", state)
+	}
+	if strings.Contains(string(data), "http") ||
+		strings.Contains(string(data), "browser_navigate") {
+		t.Fatal("sensitive URL/tool payload leaked into native progress")
+	}
+	// A different task has an independent budget.
+	ok, err = restarted.reserve(6, 20, "mcp__browser__browser_snapshot")
+	if err != nil || !ok {
+		t.Fatal("one task's quota must not block another")
+	}
+}
+
+func TestNativeBrowserQuotaConcurrency(t *testing.T) {
+	t.Setenv("ARTEX_NATIVE_BROWSER_TOOL_LIMIT", "20")
+	tracker := newNativeBrowserTracker(t.TempDir())
+	var wg sync.WaitGroup
+	accepted := make(chan bool, 60)
+	for i := 0; i < 60; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			ok, err := tracker.reserve(50, int64(i+1), "mcp__browser__browser_snapshot")
+			if err != nil {
+				t.Error(err)
+			}
+			accepted <- ok
+		}(i)
+	}
+	wg.Wait()
+	close(accepted)
+	count := 0
+	for ok := range accepted {
+		if ok {
+			count++
+		}
+	}
+	if count != 20 {
+		t.Fatalf("concurrent lease accounting allowed %d calls; want 20", count)
+	}
+}
+
+func TestNativeBrowserTrackerFailClosedOnUnsafeLedger(t *testing.T) {
+	t.Setenv("ARTEX_NATIVE_BROWSER_TOOL_LIMIT", "2")
+	root := t.TempDir()
+	d := filepath.Join(root, "tasks", "8")
+	if err := os.MkdirAll(d, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "private")
+	if err := os.WriteFile(target, []byte("private"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(d, nativeBrowserProgressName)
+	if err := os.Symlink(target, link); err == nil {
+		ok, err := newNativeBrowserTracker(root).reserve(8, 4, "mcp__browser__browser_snapshot")
+		if err == nil || ok {
+			t.Fatal("symlinked quota ledger must fail closed")
+		}
+	}
+}
+
+func TestNativeBrowserGateBlockedRecordedWithoutQuotaSpend(t *testing.T) {
+	t.Setenv("ARTEX_NATIVE_BROWSER_TOOL_LIMIT", "1")
+	root := t.TempDir()
+	tracker := newNativeBrowserTracker(root)
+	tracker.recordGateBlock(2, 7)
+	ok, err := tracker.reserve(2, 7, "mcp__browser__browser_snapshot")
+	if err != nil || !ok {
+		t.Fatal("gate refusal should not consume call budget")
+	}
+	var state nativeBrowserProgress
+	data, _ := os.ReadFile(filepath.Join(root, "tasks", "2", nativeBrowserProgressName))
+	if json.Unmarshal(data, &state) != nil || state.Denied != 1 || state.Calls != 1 {
+		t.Fatal("blocked-call status was not preserved")
+	}
+}
