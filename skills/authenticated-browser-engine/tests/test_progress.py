@@ -28,6 +28,16 @@ class ProgressTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 r.record("user@example.com","route_visited",requests=1,discovered=1,visited=1)
 
+    def test_interrupted_is_not_finished(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "p.json"
+            recorder = ProgressRecorder(path)
+            recorder.record("system", "run_interrupted",
+                            requests=4, discovered=3, visited=1)
+            data = json.loads(path.read_text("utf-8"))
+            self.assertEqual(data["state"], "interrupted")
+            self.assertNotIn("password", str(data))
+
     def test_finish(self):
         with tempfile.TemporaryDirectory() as d:
             file=Path(d)/"p.json"
