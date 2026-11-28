@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import tempfile
 import time
 
 from model import MAX_LINKS_PER_PAGE, canonical, new_ledger, validate_plan
@@ -366,13 +367,22 @@ def run(plan: dict, progress: ProgressRecorder | None = None, *, managed: bool =
     return report
 
 def save_private_json(path: Path, document: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with os.fdopen(os.open(tmp, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600),
-                   "w", encoding="utf-8") as out:
-        json.dump(document, out, indent=2, sort_keys=True)
-        out.write("\n")
-    os.replace(tmp, path)
+    # Checkpoint files can contain route inventories, but never raw cookies or
+    # login secrets. Do not follow an attacker-placed output symlink or a
+    # predictable .tmp file left over from an interrupted earlier run.
+    if path.is_symlink() or path.parent.is_symlink():
+        raise ValueError("browser_checkpoint_path_is_symlink")
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, temp_name = tempfile.mkstemp(
+        prefix="." + path.name + ".", suffix=".tmp", dir=str(path.parent))
+    temp = Path(temp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            json.dump(document, out, indent=2, sort_keys=True)
+            out.write("\n")
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def main() -> None:
