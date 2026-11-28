@@ -147,7 +147,11 @@ and the additional root field:
 \`\`\`
 
 The operator must approve that plan **and** authorize the task ID in the
-server environment. The worker calls \`run_managed_browser_plan\` with
+server environment. The `validate` mode performs an offline policy
+check without starting Chromium, issuing a CDP token, occupying a browser
+lease or consuming the shared-browser tool-call allowance. Only `run`
+needs the browser and is refused while the native target approval gate is
+enabled. The worker calls \`run_managed_browser_plan\` with
 \`{"mode":"validate"}\` first, then \`{"mode":"run"}\`.
 Only the server may provide the CDP token; never supply it, a private URL, a
 password, or a script as a tool argument.
