@@ -1,12 +1,12 @@
 ---
 name: local-tool-harness
-description: Safely list and optionally run 16 fixed offline source-analysis adapters on the current authorized repository.
+description: Safely list and optionally run 23 fixed offline source-analysis adapters on the current authorized repository.
 allowed-tools: Bash(python3:*)
 ---
 
 # Local Tool Harness
 
-Fixed-command allowlist for optional tools: ruff, mypy, pylint, bandit, ESLint, TypeScript compiler, go vet, golangci-lint, yamllint, codespell, git diff --check, detect-secrets, gitleaks, hadolint, shellcheck and markdownlint. The tools are **not bundled or installed** by this skill.
+Fixed-command allowlist for optional tools: ruff, mypy, pylint, bandit, ESLint, TypeScript compiler, go vet, golangci-lint, yamllint, codespell, git diff --check, detect-secrets, gitleaks, hadolint, shellcheck markdownlint, ruff-format, actionlint, staticcheck, vulture, radon-complexity, pyright and pytest. The tools are **not bundled or installed** by this skill.
 
 \`\`\`bash
 python3 skills/local-tool-harness/scripts/harness.py --list
