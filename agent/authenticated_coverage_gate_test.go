@@ -29,6 +29,7 @@ func TestExplicitAuthenticatedCoverageGoal(t *testing.T) {
 func TestBrowserCheckpointComplete(t *testing.T) {
 	c := browserCheckpoint{
 		Schema: 1, Runner: "artex-playwright-python-v1",
+		RunStatus:        "finished",
 		GeneratedAtUnix:  time.Now().Unix(),
 		CoverageComplete: true, RolesExpected: []string{"member"},
 	}
@@ -54,6 +55,11 @@ func TestBrowserCheckpointComplete(t *testing.T) {
 	if err := browserCheckpointComplete(c); err != nil {
 		t.Fatal(err)
 	}
+	c.RunStatus = "interrupted"
+	if err := browserCheckpointComplete(c); err == nil {
+		t.Fatal("interrupted assessment must never satisfy a coverage goal")
+	}
+	c.RunStatus = "finished"
 	c.GeneratedAtUnix = time.Now().Unix() - 90000
 	if err := browserCheckpointComplete(c); err == nil {
 		t.Fatal("stale authentication evidence must not close a goal")
@@ -80,6 +86,7 @@ func TestAuthenticatedCoverageGoalGate(t *testing.T) {
 	report := map[string]any{
 		"schema":            1,
 		"runner":            "artex-playwright-python-v1",
+		"run_status":        "finished",
 		"generated_at_unix": time.Now().Unix(),
 		"coverage_complete": true,
 		"roles_expected":    []string{"member"},
