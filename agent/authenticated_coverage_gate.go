@@ -35,6 +35,7 @@ func explicitAuthenticatedCoverageGoal(payload json.RawMessage) bool {
 type browserCheckpoint struct {
 	Schema           int      `json:"schema"`
 	Runner           string   `json:"runner"`
+	RunStatus        string   `json:"run_status"`
 	GeneratedAtUnix  int64    `json:"generated_at_unix"`
 	CoverageComplete bool     `json:"coverage_complete"`
 	RolesExpected    []string `json:"roles_expected"`
@@ -57,6 +58,9 @@ type browserCheckpoint struct {
 func browserCheckpointComplete(c browserCheckpoint) error {
 	if c.Schema != 1 || c.Runner != "artex-playwright-python-v1" {
 		return errors.New("browser checkpoint missing or unsupported")
+	}
+	if c.RunStatus != "finished" {
+		return errors.New("browser checkpoint was interrupted or not finished")
 	}
 	if !c.CoverageComplete || len(c.Gaps) != 0 {
 		return errors.New("browser coverage has outstanding gaps")
