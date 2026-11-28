@@ -171,7 +171,7 @@ func boundedManagedFile(path string, max int64) bool {
 func (s *Server) toolRunManagedBrowserPlan() actool.CoreTool {
 	return wrTool("run_managed_browser_plan",
 		"Validate or run the fixed task/intent browser-plan.json through the ARTEX server-owned shared Chromium. "+
-			"Requires ARTEX_MANAGED_BROWSER_TASK_IDS and ARTEX_MANAGED_BROWSER_ORIGINS_T<id> in the server environment, operator approval in the plan, and shared browser enabled. "+
+			"Requires ARTEX_MANAGED_BROWSER_TASK_IDS, ARTEX_MANAGED_BROWSER_ORIGINS_T<id>, and ARTEX_MANAGED_BROWSER_PLAN_SHA256_T<id> in the server environment. "+
 			"Use only declared test accounts and in-scope origins. This runner refuses tasks whose separate target approval gate is enabled; "+
 			"it cannot bypass CAPTCHA or hardware MFA. No CDP token or script path is accepted from the agent.",
 		objSchema(map[string]any{
@@ -208,6 +208,14 @@ func (s *Server) toolRunManagedBrowserPlan() actool.CoreTool {
 			if err != nil {
 				return actool.Errorf("browser plan unreadable"), nil
 			}
+			// Bind every worker-writable plan setting (including signup and
+			// SSO controls) to an operator-approved exact-content SHA-256.
+			// Python independently verifies the bytes it subsequently reads.
+			digest, digestErr := approvedManagedPlanDigest(content,
+				os.Getenv(managedBrowserPlanDigestPrefix+strconv.FormatInt(ri.TaskID, 10)))
+			if digestErr != nil {
+				return actool.Errorf("managed browser plan contents require separate operator SHA-256 approval"), nil
+			}
 			var plan managedBrowserPlan
 			if json.Unmarshal(content, &plan) != nil || !plan.OperatorApproved {
 				return actool.Errorf("managed browser plan is not operator-approved"), nil
@@ -236,6 +244,7 @@ func (s *Server) toolRunManagedBrowserPlan() actool.CoreTool {
 				if err != nil {
 					return actool.Errorf("managed browser credential policy invalid"), nil
 				}
+				environment = append(environment, managedBrowserChildPlanDigestEnv+"="+digest)
 				validationCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 				defer cancel()
 				argv := append(append([]string{}, prefix...), script,
@@ -297,6 +306,7 @@ func (s *Server) toolRunManagedBrowserPlan() actool.CoreTool {
 			if e != nil {
 				return actool.Errorf("managed browser credential policy invalid"), nil
 			}
+			environment = append(environment, managedBrowserChildPlanDigestEnv+"="+digest)
 			argv := append(append([]string{}, prefix...), script,
 				"--plan", planPath, "--out", filepath.Join(dir, "assessment-input.json"), "--managed")
 			command := exec.CommandContext(runCtx, python, argv...)
