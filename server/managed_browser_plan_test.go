@@ -12,9 +12,9 @@ import (
 )
 
 func TestManagedBrowserTaskExplicitAuthorization(t *testing.T) {
-	for _, tc := range []struct{
-		raw string
-		id int64
+	for _, tc := range []struct {
+		raw  string
+		id   int64
 		want bool
 	}{
 		{"12,14, 20", 14, true},
@@ -63,8 +63,8 @@ func TestManagedBrowserChildEnvironmentNoAmbientServerSecrets(t *testing.T) {
 	t.Setenv("ARTEX_TEST_OTP", "123456")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "DONT_INHERIT_THIS")
 	t.Setenv("ARTEX_PG_DSN", "DONT_INHERIT_THIS_EITHER")
-	const endpoint = "ws://127.0.0.1:30001/cdp/"+
-		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"+
+	const endpoint = "ws://127.0.0.1:30001/cdp/" +
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" +
 		"/devtools/browser"
 	env, err := managedBrowserEnv(plan, endpoint)
 	if err != nil {
@@ -72,8 +72,8 @@ func TestManagedBrowserChildEnvironmentNoAmbientServerSecrets(t *testing.T) {
 	}
 	joined := strings.Join(env, "\n")
 	for _, want := range []string{"ARTEX_TEST_USER=", "ARTEX_TEST_PASSWORD=", "ARTEX_TEST_OTP="} {
-		if !strings.Contains(joined,want) {
-			t.Fatalf("missing explicitly approved test credential %s",want)
+		if !strings.Contains(joined, want) {
+			t.Fatalf("missing explicitly approved test credential %s", want)
 		}
 	}
 	for _, private := range []string{"AWS_SECRET_ACCESS_KEY", "ARTEX_PG_DSN", "DONT_INHERIT_THIS"} {
@@ -85,7 +85,7 @@ func TestManagedBrowserChildEnvironmentNoAmbientServerSecrets(t *testing.T) {
 		t.Fatal("managed endpoint absent")
 	}
 	plan.Roles[0].PasswordEnv = "PRIVATE_TOKEN"
-	if _,err := managedBrowserEnv(plan, endpoint); err == nil {
+	if _, err := managedBrowserEnv(plan, endpoint); err == nil {
 		t.Fatal("unapproved secret variable accepted")
 	}
 }
@@ -111,15 +111,15 @@ func TestManagedBrowserAndMCPShareOneTaskBudget(t *testing.T) {
 
 func TestManagedBrowserPlanFileMustBeRegular(t *testing.T) {
 	root := t.TempDir()
-	file := filepath.Join(root,"plan.json")
-	if err := os.WriteFile(file, []byte(`{"operator_approved_managed_browser":true}`), 0o600);err!=nil {
+	file := filepath.Join(root, "plan.json")
+	if err := os.WriteFile(file, []byte(`{"operator_approved_managed_browser":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if !boundedManagedFile(file,1<<20) {
+	if !boundedManagedFile(file, 1<<20) {
 		t.Fatal("small regular file rejected")
 	}
 	link := filepath.Join(root, "linked-plan.json")
-	if os.Symlink(file, link) == nil && boundedManagedFile(link,1<<20) {
+	if os.Symlink(file, link) == nil && boundedManagedFile(link, 1<<20) {
 		t.Fatal("symlinked browser plan allowed")
 	}
 }
