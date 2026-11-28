@@ -41,6 +41,10 @@ jobs:
         run: |
           test -z "$(gofmt -l server/browser_coverage_api.go server/browser_coverage_api_test.go)"
           go test ./server -run '^TestReadBrowserCoverage' -count=1
+      - name: Native shared browser quota and accounting regression
+        run: |
+          gofmt -d server/native_browser_activity.go server/native_browser_activity_test.go server/sharedbrowser_guard.go server/assembly.go
+          go test ./server -run 'Test(NativeBrowser|ReadBrowserCoverage)' -count=1
       - name: Frontend static export
         working-directory: web
         run: |
