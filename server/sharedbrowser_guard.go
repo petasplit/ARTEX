@@ -129,14 +129,28 @@ func sanitizeProfileScope(in string) string {
 // operator control, the one-run-at-a-time lease, and the CAPTCHA handoff.
 type sharedBrowserTool struct {
 	actool.CoreTool
-	b      *sharedBrowser
-	holder string
-	label  string
+	b        *sharedBrowser
+	holder   string
+	label    string
+	taskID   int64
+	intentID int64
+	tracker  *nativeBrowserTracker
 }
 
 func (t *sharedBrowserTool) Call(ctx context.Context, in json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
 	if refusal := t.b.AgentGate(ctx, t.holder, t.label, t.Name()); refusal != "" {
+		if t.tracker != nil {
+			t.tracker.recordGateBlock(t.taskID, t.intentID)
+		}
 		return actool.Errorf(refusal), nil
+	}
+	if t.tracker != nil {
+		allowed, err := t.tracker.reserve(t.taskID, t.intentID, t.Name())
+		if err != nil || !allowed {
+			// Do not claim to have enforced a configured call cap if the
+			// accounting file was missing, corrupt or unwritable.
+			return actool.Errorf(nativeBrowserQuotaRefusal()), nil
+		}
 	}
 	return t.CoreTool.Call(ctx, in, tc)
 }
