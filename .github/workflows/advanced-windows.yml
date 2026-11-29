@@ -1,6 +1,8 @@
 name: ARTEX enhanced Windows build
 
 on:
+  push:
+    branches: [feature/adaptive-lab-windows-build]
   pull_request:
     branches: [main]
   workflow_dispatch:
