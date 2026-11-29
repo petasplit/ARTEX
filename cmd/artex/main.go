@@ -134,6 +134,9 @@ func run() int {
 		}
 		_ = os.Setenv("ARTEX_BUNDLED_PYTHON", paths.Python)
 		_ = os.Setenv("PLAYWRIGHT_BROWSERS_PATH", paths.BrowserRoot)
+		// Prefer the embedded Windows Node/MCP launchers over any executable
+		// on the host PATH. This prevents unintended package-manager downloads.
+		_ = os.Setenv("PATH", paths.BinDir+";"+paths.NodeDir+";"+os.Getenv("PATH"))
 		if strings.TrimSpace(os.Getenv("ARTEX_SKILL_DIR")) == "" {
 			_ = os.Setenv("ARTEX_SKILL_DIR", paths.Skills)
 		}
