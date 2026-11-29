@@ -96,3 +96,26 @@ func TestPinnedBrowserProxyStartOnlyLoopback(t *testing.T) {
 		t.Fatal("pinned proxy exposed a non-loopback listener")
 	}
 }
+
+func TestPinnedBrowserProxyRejectsExcessConcurrentHTTPSTunnels(t *testing.T) {
+	p := &pinnedBrowserProxy{
+		scope: intercept.TargetScope{Enabled: func() bool { return true }},
+		allowed: map[string]bool{"https://lab.example.test": true},
+		tunnels: make(map[net.Conn]bool),
+		activeTunnels: maxPinnedBrowserTunnels,
+	}
+	request := httptest.NewRequest(http.MethodConnect,
+		"https://lab.example.test:443", nil)
+	request.Host = "lab.example.test:443"
+	response := httptest.NewRecorder()
+	p.ServeHTTP(response, request)
+	if response.Code != http.StatusTooManyRequests {
+		t.Fatalf("excessive HTTPS CONNECT count allowed: status=%d", response.Code)
+	}
+	if p.activeTunnels != maxPinnedBrowserTunnels {
+		t.Fatal("rejected connection altered active tunnel counter")
+	}
+	if maxPinnedTunnelLifetime <= 0 || maxPinnedTunnelBytes <= 0 {
+		t.Fatal("HTTPS tunnel requires finite lifetime and byte budget")
+	}
+}
