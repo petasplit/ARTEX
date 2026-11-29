@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
-
 )
 
 type managedBrowserPinSummary struct {
