@@ -23,6 +23,10 @@ Python, Playwright, Chromium, Node.js and Playwright MCP executable. The
   the local Node executable and the presence of Chromium without starting
   PostgreSQL or opening a network connection. The self-contained build
   must pass this command on a real Windows runner before it is an artifact.
+- The build records dependency versions and executable SHA-256 values in
+  `runtime-manifest.json`, embedded inside the executable. The verification
+  command checks Python, Node, Chromium, every packaged module and skill file,
+  and rejects unlisted extracted files.
 - No application-runtime pip, npm, npx, Node download or browser installation
   is necessary for these bundled components.
 
@@ -85,3 +89,17 @@ standalone app.
 All test accounts, quotas, exact origins and full-plan SHA-256 approvals are
 operator-controlled. CAPTCHA, hardware passkeys, unfamiliar consent forms
 and unapproved identity providers always require operator intervention.
+
+## Managed browser WebSocket interception
+
+ARTEX blocks service workers by default and separately intercepts WebSocket
+connections before any page is created. The default
+`websocket_policy: "block"` rejects all WebSockets without connecting. An
+operator-reviewed and SHA-256-approved plan can use
+`websocket_policy: "bounded"` and `operator_approved_websocket: true`.
+Only exact approved app/IdP origins are allowed, with capped inbound/outbound
+frames and bytes; each outbound frame reserves a shared quota unit. These are
+network operations, not HTTP requests, so the count is deliberately
+conservative. A real Chromium localhost regression and isolated unit tests
+cover the behavior. No claim of complete OS process isolation follows from
+Playwright interception alone.
