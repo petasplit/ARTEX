@@ -139,9 +139,9 @@ func Verify(paths Paths) error {
 	return nil
 }
 
-// verifyCriticalBytes compares executable/configuration entry hashes to the
-// original ZIP bytes compiled into ARTEX, rather than trusting a marker file
-// in the writable user cache. This detects modification on a later launch;
+// verifyCriticalBytes checks every bundled file against the immutable ZIP
+// compiled into ARTEX, rather than trusting a marker file in the writable
+// cache. This detects modified Python/Node dependencies on a later launch;
 // it is not a defence against a process running as the same OS user that
 // changes files between verification and launch.
 func verifyCriticalBytes(data []byte, root string) error {
@@ -163,9 +163,12 @@ func verifyCriticalBytes(data []byte, root string) error {
 		name := entry.Name
 		isBrowser := strings.HasPrefix(name, "browsers/chromium-") &&
 			strings.HasSuffix(name, "/chrome-win64/chrome.exe")
-		if !critical[name] && !isBrowser {
+		if entry.FileInfo().IsDir() {
 			continue
 		}
+		// Hash every packaged module and browser resource, not just the
+		// top-level executables. Compromising a transitive Python/Node file
+		// is as dangerous as replacing python.exe or the Playwright CLI.
 		stream, err := entry.Open()
 		if err != nil {
 			return errors.New("embedded runtime file unreadable")
