@@ -67,6 +67,9 @@ func Ensure() (Paths, error) {
 		if err := verifyRuntimeFiles(paths); err != nil {
 			return Paths{}, err
 		}
+		if err := verifyCriticalBytes(data, root); err != nil {
+			return Paths{}, err
+		}
 		return paths, nil
 	}
 	if _, err := os.Stat(root); err == nil {
@@ -95,6 +98,9 @@ func Ensure() (Paths, error) {
 		}
 	}
 	if err = verifyRuntimeFiles(paths); err != nil {
+		return Paths{}, err
+	}
+	if err = verifyCriticalBytes(data, root); err != nil {
 		return Paths{}, err
 	}
 	return paths, nil
@@ -129,6 +135,69 @@ func Verify(paths Paths) error {
 	entries, err := filepath.Glob(filepath.Join(paths.BrowserRoot, "chromium-*", "chrome-win64", "chrome.exe"))
 	if err != nil || len(entries) == 0 {
 		return errors.New("embedded Chromium executable is missing")
+	}
+	return nil
+}
+
+// verifyCriticalBytes compares executable/configuration entry hashes to the
+// original ZIP bytes compiled into ARTEX, rather than trusting a marker file
+// in the writable user cache. This detects modification on a later launch;
+// it is not a defence against a process running as the same OS user that
+// changes files between verification and launch.
+func verifyCriticalBytes(data []byte, root string) error {
+	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return errors.New("embedded runtime archive unavailable")
+	}
+	critical := map[string]bool{
+		"python/python.exe": true,
+		"python/python314._pth": true,
+		"node/node.exe": true,
+		"mcp/node_modules/@playwright/mcp/cli.js": true,
+		"bin/playwright-mcp.cmd": true,
+		"skills/authenticated-browser-engine/scripts/crawl.py": true,
+		"skills/specialist-review-suite/scripts/pipeline.py": true,
+	}
+	foundBrowser := false
+	for _, entry := range reader.File {
+		name := entry.Name
+		isBrowser := strings.HasPrefix(name, "browsers/chromium-") &&
+			strings.HasSuffix(name, "/chrome-win64/chrome.exe")
+		if !critical[name] && !isBrowser {
+			continue
+		}
+		stream, err := entry.Open()
+		if err != nil {
+			return errors.New("embedded runtime file unreadable")
+		}
+		expected := sha256.New()
+		_, copyErr := io.Copy(expected, stream)
+		_ = stream.Close()
+		if copyErr != nil {
+			return errors.New("embedded runtime hash unavailable")
+		}
+		file := filepath.Join(root, filepath.FromSlash(name))
+		stat, err := os.Lstat(file)
+		if err != nil || !stat.Mode().IsRegular() || stat.Mode()&os.ModeSymlink != 0 {
+			return errors.New("bundled executable or skill missing from user cache")
+		}
+		body, err := os.Open(file)
+		if err != nil {
+			return errors.New("bundled runtime file unreadable")
+		}
+		actual := sha256.New()
+		_, copyErr = io.Copy(actual, body)
+		_ = body.Close()
+		if copyErr != nil || !bytes.Equal(expected.Sum(nil), actual.Sum(nil)) {
+			return errors.New("bundled runtime cache differs from embedded executable")
+		}
+		delete(critical, name)
+		if isBrowser {
+			foundBrowser = true
+		}
+	}
+	if len(critical) != 0 || !foundBrowser {
+		return errors.New("embedded runtime missing required files")
 	}
 	return nil
 }
