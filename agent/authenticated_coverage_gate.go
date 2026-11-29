@@ -3,12 +3,13 @@ package agent
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Autumn-27/artex/browsercoverage"
 )
 
 // Explicit authenticated-route-coverage goals require a *separate browser
@@ -32,80 +33,10 @@ func explicitAuthenticatedCoverageGoal(payload json.RawMessage) bool {
 		strings.Contains(goal, "100%")
 }
 
-type browserCheckpoint struct {
-	Schema           int      `json:"schema"`
-	Runner           string   `json:"runner"`
-	RunStatus        string   `json:"run_status"`
-	GeneratedAtUnix  int64    `json:"generated_at_unix"`
-	CoverageComplete bool     `json:"coverage_complete"`
-	RolesExpected    []string `json:"roles_expected"`
-	Sessions         []struct {
-		Role  string `json:"role"`
-		State string `json:"state"`
-	} `json:"sessions"`
-	Routes []struct {
-		URL          string `json:"url"`
-		RequiresAuth bool   `json:"requires_auth"`
-		RoleVisits   map[string]struct {
-			Authenticated bool `json:"authenticated"`
-		} `json:"role_visits"`
-	} `json:"routes"`
-	Gaps []json.RawMessage `json:"gaps"`
-}
+type browserCheckpoint = browsercoverage.Checkpoint
 
-// browserCheckpointComplete does not trust a bare completion boolean. It
-// recomputes the declared role x protected route matrix from the local record.
 func browserCheckpointComplete(c browserCheckpoint) error {
-	if c.Schema != 1 || c.Runner != "artex-playwright-python-v1" {
-		return errors.New("browser checkpoint missing or unsupported")
-	}
-	if c.RunStatus != "finished" {
-		return errors.New("browser checkpoint was interrupted or not finished")
-	}
-	if !c.CoverageComplete || len(c.Gaps) != 0 {
-		return errors.New("browser coverage has outstanding gaps")
-	}
-	now := time.Now().Unix()
-	// A route/role matrix from an old authenticated session is not a current
-	// completion checkpoint. The browser runner timestamps each report.
-	if c.GeneratedAtUnix < now-86400 || c.GeneratedAtUnix > now+300 {
-		return errors.New("browser coverage checkpoint is missing or stale")
-	}
-	if len(c.RolesExpected) < 1 || len(c.RolesExpected) > 6 {
-		return errors.New("browser checkpoint has no bounded declared role set")
-	}
-	sessions := map[string]bool{}
-	for _, s := range c.Sessions {
-		if s.State == "authenticated" {
-			sessions[s.Role] = true
-		}
-	}
-	protected := 0
-	if len(c.Routes) == 0 {
-		return errors.New("browser route inventory is empty")
-	}
-	for _, route := range c.Routes {
-		if route.URL == "" {
-			return errors.New("browser route without address")
-		}
-		if route.RequiresAuth {
-			protected++
-		}
-		for _, role := range c.RolesExpected {
-			if !sessions[role] || !route.RoleVisits[role].Authenticated {
-				return fmt.Errorf("browser route coverage missing for role %s", role)
-			}
-		}
-	}
-	if protected == 0 {
-		return errors.New("no declared protected browser routes were assessed")
-	}
-	for _, role := range c.RolesExpected {
-		if !sessions[role] {
-			return fmt.Errorf("authenticated browser session missing for role %s", role)
-		}
-	}
-	return nil
+	return c.Complete(time.Now())
 }
 
 func authenticatedCoverageGoalGate(workBase string, taskID int64, payload json.RawMessage) error {

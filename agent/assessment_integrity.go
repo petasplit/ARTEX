@@ -19,6 +19,7 @@ func cloneAssessmentState(state assessmentState) assessmentState {
 	copy.Findings = maps.Clone(state.Findings)
 	copy.Observed = maps.Clone(state.Observed)
 	copy.ObservedOrder = slices.Clone(state.ObservedOrder)
+	copy.BrowserIssues = slices.Clone(state.BrowserIssues)
 	copy.ObservedDigest = maps.Clone(state.ObservedDigest)
 	copy.InputDigest = maps.Clone(state.InputDigest)
 	copy.HypothesisSignal = maps.Clone(state.HypothesisSignal)

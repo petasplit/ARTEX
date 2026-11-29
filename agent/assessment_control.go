@@ -14,6 +14,7 @@ import (
 
 	"github.com/Autumn-27/artex/db"
 	actool "github.com/Autumn-27/norma/tool"
+	"net/url"
 )
 
 // assessmentController is the solo agent's structured, durable work queue.
@@ -59,6 +60,7 @@ type assessmentState struct {
 	ObservedDigest   map[string]string            `json:"observed_result_fingerprints,omitempty"`
 	InputDigest      map[string]string            `json:"observed_input_fingerprints,omitempty"`
 	HypothesisSignal map[string]map[string]bool   `json:"hypothesis_signals,omitempty"`
+	BrowserIssues    []string                     `json:"browser_issues,omitempty"`
 	BrowserImport    string                       `json:"browser_import,omitempty"`
 	SpecialistImport string                       `json:"specialist_import,omitempty"`
 }
@@ -127,6 +129,23 @@ func openAssessmentController(dir string) (*assessmentController, error) {
 		}
 		if c.data.PendingSignals == nil {
 			c.data.PendingSignals = map[string]map[string]uint64{}
+		}
+		// Earlier checkpoints did not retain interrupted-run or missing-role
+		// metadata. Recompute those issues before accepting completion credit.
+		if c.data.BrowserImport != "" && c.evidence("browser:assessment-input.json") {
+			b, err := os.ReadFile(filepath.Join(dir, "assessment-input.json"))
+			var report browserCheckpoint
+			if err != nil || json.Unmarshal(b, &report) != nil {
+				return nil, fmt.Errorf("browser assessment metadata unreadable")
+			}
+			c.data.BrowserIssues = nil
+			for issue := range report.Analyze(time.Now()).Issues {
+				c.data.BrowserIssues = append(c.data.BrowserIssues, issue)
+			}
+			sort.Strings(c.data.BrowserIssues)
+			if len(c.data.BrowserIssues) > 0 && c.data.Outcome == "complete" {
+				c.data.Outcome = "running"
+			}
 		}
 		if c.data.SignalVersion != assessmentSignalVersion {
 			// Older signals cannot establish call ordering or complete output.
@@ -305,10 +324,52 @@ func (c *assessmentController) importBrowser() error {
 	if err := json.Unmarshal(b, &report); err != nil || report.Schema != 1 || report.Runner != "artex-playwright-python-v1" {
 		return fmt.Errorf("unsupported browser assessment report")
 	}
-	now := time.Now().Unix()
-	if report.GeneratedAtUnix < now-86400 || report.GeneratedAtUnix > now+300 {
+	if err := report.Validate(); err != nil {
+		return err
+	}
+	summary := report.Analyze(time.Now())
+	if !summary.Fresh {
 		return fmt.Errorf("stale browser assessment report")
 	}
+	apiInventory := map[string]assessmentItem{}
+	expectedRoles := map[string]bool{}
+	for _, role := range report.RolesExpected {
+		expectedRoles[role] = true
+	}
+	if len(report.APIEndpoints) > 160 {
+		return fmt.Errorf("browser API inventory exceeds limit")
+	}
+	for _, endpoint := range report.APIEndpoints {
+		if !endpoint.PassiveOnly {
+			continue
+		}
+		switch endpoint.Method {
+		case "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS":
+		default:
+			continue
+		}
+		u, err := url.Parse(endpoint.URL)
+		if err != nil || u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || len(endpoint.URL) > 4096 {
+			continue
+		}
+		for _, role := range endpoint.RolesObserved {
+			if !expectedRoles[role] {
+				continue
+			}
+			key := role + "|" + endpoint.Method + "|" + endpoint.URL + "|api"
+			apiInventory[key] = assessmentItem{Role: role, Method: endpoint.Method, Surface: endpoint.URL, Risk: "api", Status: "discovered", Evidence: "browser:assessment-input.json", NextAction: "Inspect the observed endpoint and create an authorized test hypothesis; passive observation does not establish test coverage."}
+		}
+	}
+	other := 0
+	for _, item := range c.data.Coverage {
+		if item.Evidence != "browser:assessment-input.json" {
+			other++
+		}
+	}
+	if other+len(report.RolesExpected)*(len(report.Routes)+1)+len(apiInventory) > 2000 {
+		return fmt.Errorf("browser import exceeds coverage inventory limit")
+	}
+
 	ref := "browser:assessment-input.json"
 	if c.data.BrowserImport != "" && c.data.BrowserImport != fmt.Sprintf("%x", sha256.Sum256(b)) {
 		for key, item := range c.data.Specialists {
@@ -324,32 +385,45 @@ func (c *assessmentController) importBrowser() error {
 			delete(c.data.Coverage, key)
 		}
 	}
+	authenticated := map[string]bool{}
 	for _, session := range report.Sessions {
-		if session.Role == "" {
-			continue
-		}
-		status, blocker := "verified", ""
-		if session.State != "authenticated" {
-			status, blocker = "blocked", "login unverified"
-		}
-		key := session.Role + "|BROWSER|login|auth"
-		c.data.Coverage[key] = assessmentItem{Role: session.Role, Method: "BROWSER", Surface: "login", Risk: "auth", Status: status, Evidence: ref, Blocker: blocker}
+		authenticated[session.Role] = session.State == "authenticated"
 	}
+	for _, role := range report.RolesExpected {
+		status, blocker := "blocked", "login missing or unverified"
+		if authenticated[role] {
+			status, blocker = "verified", ""
+		}
+		key := role + "|BROWSER|login|auth"
+		c.data.Coverage[key] = assessmentItem{Role: role, Method: "BROWSER", Surface: "login", Risk: "auth", Status: status, Evidence: ref, Blocker: blocker, NextAction: "Establish this role and verify its authenticated marker before visiting protected routes."}
+	}
+
 	for _, route := range report.Routes {
 		if route.URL == "" {
 			continue
 		}
 		for _, role := range report.RolesExpected {
 			status, blocker := "discovered", ""
-			if visit, ok := route.RoleVisits[role]; ok && visit.Authenticated {
+			if visit, ok := route.RoleVisits[role]; ok && visit.Authenticated && authenticated[role] {
 				status = "visited"
-			} else if route.RequiresAuth {
-				status, blocker = "blocked", "protected route unvisited"
+			} else if !authenticated[role] {
+				status, blocker = "blocked", "role authentication unavailable"
 			}
 			key := role + "|BROWSER|" + route.URL + "|navigation"
-			c.data.Coverage[key] = assessmentItem{Role: role, Method: "BROWSER", Surface: route.URL, Risk: "navigation", Status: status, Evidence: ref, Blocker: blocker}
+			c.data.Coverage[key] = assessmentItem{Role: role, Method: "BROWSER", Surface: route.URL, Risk: "navigation", Status: status, Evidence: ref, Blocker: blocker, NextAction: "Visit this route with the declared role and refresh the browser checkpoint."}
 		}
 	}
+	for key, item := range apiInventory {
+		// An independent test record takes precedence over passive rediscovery.
+		if _, exists := c.data.Coverage[key]; !exists {
+			c.data.Coverage[key] = item
+		}
+	}
+	c.data.BrowserIssues = nil
+	for code := range summary.Issues {
+		c.data.BrowserIssues = append(c.data.BrowserIssues, code)
+	}
+	sort.Strings(c.data.BrowserIssues)
 	c.data.BrowserImport = fmt.Sprintf("%x", sha256.Sum256(b))
 	return nil
 }
@@ -454,6 +528,9 @@ func assessmentText(s string) string {
 func (c *assessmentController) gaps() []string {
 	validEvidence := c.evidenceCache()
 	var gaps []string
+	for _, issue := range c.data.BrowserIssues {
+		gaps = append(gaps, "browser coverage gap: "+issue)
+	}
 	if c.data.Scope == "" {
 		gaps = append(gaps, "scope not recorded")
 	}
@@ -513,6 +590,9 @@ func (c *assessmentController) resumeQueue() []assessmentResumeItem {
 			}
 		}
 		queue = append(queue, assessmentResumeItem{Priority: priority, Category: category, Key: key, Status: status, NextAction: next, Blocker: blocker})
+	}
+	for _, issue := range c.data.BrowserIssues {
+		add(2, "browser", "checkpoint:"+issue, "incomplete", "Resolve the browser checkpoint issue and import a refreshed report.", issue)
 	}
 	if c.data.Scope == "" {
 		add(0, "scope", "approved_scope", "missing", "Record the approved target and rules reference before making requests.", "")
@@ -589,7 +669,7 @@ func (c *assessmentController) tool() actool.CoreTool {
 		Schema: map[string]any{"type": "object", "properties": map[string]any{
 			"action": map[string]any{"type": "string", "enum": []string{"snapshot", "resume", "tools", "evidence", "import_browser", "review", "scope", "coverage", "hypothesis", "specialist", "finding", "advance", "finish"}},
 			"key":    map[string]any{"type": "string"}, "status": map[string]any{"type": "string"}, "description": map[string]any{"type": "string"},
-			"offset": map[string]any{"type": "integer", "minimum": 0}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}, "category": map[string]any{"type": "string", "enum": []string{"scope", "coverage", "hypothesis", "finding", "specialist"}},
+			"offset": map[string]any{"type": "integer", "minimum": 0}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}, "category": map[string]any{"type": "string", "enum": []string{"scope", "coverage", "hypothesis", "finding", "specialist", "browser"}},
 			"query": map[string]any{"type": "string", "description": "tool capability to find"},
 			"role":  map[string]any{"type": "string", "description": "account role, or anonymous"}, "method": map[string]any{"type": "string", "description": "HTTP method, or BROWSER for navigation"}, "surface": map[string]any{"type": "string", "description": "exact scoped route or feature"}, "risk": map[string]any{"type": "string", "description": "test family, or auth for login coverage"},
 			"evidence": map[string]any{"type": "string"}, "expected": map[string]any{"type": "string"}, "marker": map[string]any{"type": "string", "description": "Exact 4-80 character test marker declared before sending requests; controller checks evidence and recheck contain it and negative control does not"}, "observation": map[string]any{"type": "string"}, "next_action": map[string]any{"type": "string"}, "blocker": map[string]any{"type": "string"},
@@ -740,6 +820,7 @@ func (c *assessmentController) tool() actool.CoreTool {
 					c.data.Specialists = map[string]assessmentItem{}
 					c.data.Findings = map[string]assessmentFinding{}
 					c.data.BrowserImport = ""
+					c.data.BrowserIssues = nil
 					c.data.SpecialistImport = ""
 					c.data.Observed = map[string]string{}
 					c.data.ObservedOrder = nil

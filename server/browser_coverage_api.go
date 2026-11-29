@@ -9,9 +9,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Autumn-27/artex/browsercoverage"
 )
 
 type browserCoverageIntent struct {
@@ -65,7 +68,7 @@ func browserStageAllowed(stage string) bool {
 // are bounded to 24 intent directories (highest IDs first) and carry no paths.
 func readBrowserCoverage(dataDir, taskID string) browserCoverageResponse {
 	out := browserCoverageResponse{TaskID: taskID, Intents: []browserCoverageIntent{}}
-	if _, err := strconv.ParseInt(taskID, 10, 64); err != nil {
+	if id, err := strconv.ParseInt(taskID, 10, 64); err != nil || id <= 0 || strconv.FormatInt(id, 10) != taskID {
 		return out
 	}
 	root := filepath.Join(dataDir, "tasks", taskID)
@@ -91,20 +94,28 @@ func readBrowserCoverage(dataDir, taskID string) browserCoverageResponse {
 		out.Available = true
 	}
 	const maxIntents = 24
-	checked := 0
-	// ReadDir is sorted by name; restrict to bounded files and do not traverse
-	// symlink directories. Older intents are visible until the cap is reached.
-	for i := len(entries) - 1; i >= 0 && checked < maxIntents; i-- {
-		d := entries[i]
+	type candidate struct {
+		id   int64
+		name string
+	}
+	var candidates []candidate
+	for _, d := range entries {
 		if !d.IsDir() || !strings.HasPrefix(d.Name(), "i") {
 			continue
 		}
 		id, err := strconv.ParseInt(strings.TrimPrefix(d.Name(), "i"), 10, 64)
-		if err != nil || id < 1 {
+		if err != nil || id < 1 || "i"+strconv.FormatInt(id, 10) != d.Name() {
 			continue
 		}
-		checked++
-		base := filepath.Join(root, d.Name())
+		candidates = append(candidates, candidate{id, d.Name()})
+	}
+	sort.Slice(candidates, func(i, j int) bool { return candidates[i].id > candidates[j].id })
+	if len(candidates) > maxIntents {
+		candidates = candidates[:maxIntents]
+	}
+	for _, d := range candidates {
+		id := d.id
+		base := filepath.Join(root, d.name)
 		row := browserCoverageIntent{IntentID: id, Stage: "not_started", State: "unknown"}
 		var progress struct {
 			Schema int    `json:"schema"`
@@ -128,34 +139,7 @@ func readBrowserCoverage(dataDir, taskID string) browserCoverageResponse {
 				row.Requests, row.RoutesDiscovered, row.RoutesVisited = last.Requests, last.Discovered, last.Visited
 			}
 		}
-		var assessment struct {
-			Schema           int      `json:"schema"`
-			Runner           string   `json:"runner"`
-			RunStatus        string   `json:"run_status"`
-			GeneratedAtUnix  int64    `json:"generated_at_unix"`
-			CoverageComplete bool     `json:"coverage_complete"`
-			RolesExpected    []string `json:"roles_expected"`
-			Sessions         []struct {
-				Role  string `json:"role"`
-				State string `json:"state"`
-			} `json:"sessions"`
-			Routes []struct {
-				URL          string `json:"url"`
-				RequiresAuth bool   `json:"requires_auth"`
-				RoleVisits   map[string]struct {
-					Authenticated bool `json:"authenticated"`
-				} `json:"role_visits"`
-			} `json:"routes"`
-			APIEndpoints []struct {
-				Method      string `json:"method"`
-				URL         string `json:"url"`
-				PassiveOnly bool   `json:"passive_only"`
-			} `json:"api_endpoints"`
-			Gaps          []json.RawMessage `json:"gaps"`
-			RequestBudget struct {
-				Used int `json:"used"`
-			} `json:"request_budget"`
-		}
+		var assessment browsercoverage.Checkpoint
 		hasAssessment := boundedRegularJSON(filepath.Join(base, "assessment-input.json"), 4<<20, &assessment)
 		if hasAssessment && assessment.Schema == 1 &&
 			assessment.Runner == "artex-playwright-python-v1" {
@@ -172,55 +156,18 @@ func readBrowserCoverage(dataDir, taskID string) browserCoverageResponse {
 					}
 				}
 			}
-			row.ExpectedRoles = len(assessment.RolesExpected)
-			expected := map[string]bool{}
-			for _, role := range assessment.RolesExpected {
-				if role != "" {
-					expected[role] = true
-				}
-			}
-			validRoles := row.ExpectedRoles > 0 && row.ExpectedRoles <= 6 &&
-				len(expected) == row.ExpectedRoles
-			authenticated := map[string]bool{}
-			for _, session := range assessment.Sessions {
-				if expected[session.Role] && session.State == "authenticated" {
-					authenticated[session.Role] = true
-				}
-			}
-			row.AuthenticatedRoles = len(authenticated)
-			matrixCovered := len(assessment.Routes) > 0
-			protected := 0
-			for _, route := range assessment.Routes {
-				if route.URL == "" {
-					matrixCovered = false
-				}
-				if route.RequiresAuth {
-					protected++
-				}
-				for role := range expected {
-					if !authenticated[role] || !route.RoleVisits[role].Authenticated {
-						matrixCovered = false
-					}
-				}
-			}
-			row.OutstandingGaps = len(assessment.Gaps)
-			if row.OutstandingGaps > 240 {
-				row.OutstandingGaps = 240
-			}
-			now := time.Now().Unix()
-			row.Fresh = assessment.GeneratedAtUnix >= now-86400 && assessment.GeneratedAtUnix <= now+300
-			// Mirror the native goal gate's route/role matrix checks.
-			// This UI remains advisory; real findings need independent proof.
-			row.CoverageComplete = row.Fresh && assessment.RunStatus == "finished" &&
-				assessment.CoverageComplete && row.OutstandingGaps == 0 &&
-				validRoles && protected > 0 &&
-				matrixCovered && row.AuthenticatedRoles == row.ExpectedRoles
-			if row.RoutesDiscovered == 0 {
-				row.RoutesDiscovered = len(assessment.Routes)
-			}
-			if row.Requests == 0 {
+			summary := assessment.Analyze(time.Now())
+			row.ExpectedRoles = summary.ExpectedRoles
+			row.AuthenticatedRoles = summary.AuthenticatedRoles
+			row.OutstandingGaps = summary.OutstandingGaps
+			row.Fresh = summary.Fresh
+			row.CoverageComplete = summary.Complete
+			row.RoutesDiscovered = summary.RoutesDiscovered
+			row.RoutesVisited = summary.RoutesVisited
+			if assessment.RequestBudget.Used >= 0 && assessment.RequestBudget.Used <= 10000000 && row.Requests == 0 {
 				row.Requests = assessment.RequestBudget.Used
 			}
+
 			out.Available = true
 		} else if row.Stage != "not_started" {
 			out.Available = true

@@ -142,3 +142,81 @@ func mustRead(t *testing.T, path string) []byte {
 	}
 	return b
 }
+
+func TestAssessmentControllerReconcilesMissingBrowserRolesAndVisits(t *testing.T) {
+	c, err := openAssessmentController(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := map[string]any{"schema": 1, "runner": "artex-playwright-python-v1", "run_status": "interrupted", "generated_at_unix": time.Now().Unix(), "coverage_complete": false, "roles_expected": []string{"member", "admin"}, "sessions": []map[string]any{{"role": "member", "state": "authenticated"}}, "routes": []map[string]any{{"url": "https://example.test/profile", "requires_auth": true, "role_visits": map[string]any{}}}}
+	write := func() {
+		t.Helper()
+		b, _ := json.Marshal(report)
+		if err := os.WriteFile(filepath.Join(filepath.Dir(c.path), "assessment-input.json"), b, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write()
+	assessmentCall(t, c, map[string]any{"action": "import_browser"}, false)
+	if c.data.Coverage["admin|BROWSER|login|auth"].Status != "blocked" {
+		t.Fatal("missing role session disappeared")
+	}
+	if c.data.Coverage["member|BROWSER|https://example.test/profile|navigation"].Status != "discovered" {
+		t.Fatal("reachable route incorrectly marked blocked")
+	}
+	if c.data.Coverage["admin|BROWSER|https://example.test/profile|navigation"].Status != "blocked" {
+		t.Fatal("unavailable role navigation credited")
+	}
+	if !strings.Contains(strings.Join(c.data.BrowserIssues, ";"), "browser_run_not_finished") {
+		t.Fatal("interrupted run lost")
+	}
+	c.data.BrowserIssues = nil // simulate metadata omitted by an older checkpoint
+	c.data.Stage, c.data.Outcome = "report", "complete"
+	if err := c.save(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := openAssessmentController(filepath.Dir(c.path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.ready() || len(reloaded.data.BrowserIssues) == 0 {
+		t.Fatal("legacy completion bypassed current browser metadata checks")
+	}
+	before, _ := json.Marshal(c.data)
+	report["roles_expected"] = []string{"member", "member"}
+	write()
+	assessmentCall(t, c, map[string]any{"action": "import_browser"}, true)
+	after, _ := json.Marshal(c.data)
+	if string(before) != string(after) {
+		t.Fatal("invalid browser import mutated controller")
+	}
+}
+
+func TestAssessmentControllerQueuesPassiveAPIsWithoutTestCredit(t *testing.T) {
+	c, err := openAssessmentController(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := map[string]any{"schema": 1, "runner": "artex-playwright-python-v1", "run_status": "finished", "generated_at_unix": time.Now().Unix(), "coverage_complete": true, "roles_expected": []string{"member"}, "sessions": []map[string]any{{"role": "member", "state": "authenticated"}}, "routes": []map[string]any{{"url": "https://example.test/profile", "requires_auth": true, "role_visits": map[string]any{"member": map[string]any{"authenticated": true}}}}, "api_endpoints": []map[string]any{{"url": "https://example.test/api/orders", "method": "POST", "passive_only": true, "roles_observed": []string{"member", "undeclared"}}}}
+	b, _ := json.Marshal(report)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(c.path), "assessment-input.json"), b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	assessmentCall(t, c, map[string]any{"action": "import_browser"}, false)
+	key := "member|POST|https://example.test/api/orders|api"
+	if c.data.Coverage[key].Status != "discovered" {
+		t.Fatal("passive API missing from test queue")
+	}
+	if len(c.data.Coverage) != 3 {
+		t.Fatal("undeclared role entered API inventory")
+	}
+	c.data.Stage = "report"
+	assessmentCall(t, c, map[string]any{"action": "finish"}, true)
+	assessmentEvent(t, c, "tool_use", "api-test", "inspect request")
+	assessmentEvent(t, c, "tool_result", "api-test", "inspection complete")
+	assessmentCall(t, c, map[string]any{"action": "coverage", "role": "member", "method": "POST", "surface": "https://example.test/api/orders", "risk": "api", "status": "verified", "evidence": "tool:api-test"}, false)
+	assessmentCall(t, c, map[string]any{"action": "import_browser"}, false)
+	if c.data.Coverage[key].Evidence != "tool:api-test" {
+		t.Fatal("passive reimport replaced independent test record")
+	}
+}

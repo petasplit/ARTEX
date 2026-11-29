@@ -34,8 +34,12 @@ export function BrowserCoverageTab({ taskId }: { taskId: string }) {
 
   React.useEffect(() => {
     let alive = true;
+    setSnapshot(null);
+    setSharedBrowser(null);
+    setError(null);
+    setLoading(true);
     const refresh = () => {
-      void api.taskBrowserCoverage(taskId)
+      return api.taskBrowserCoverage(taskId)
         .then((result) => {
           if (!alive) return;
           setSnapshot(result);
@@ -49,17 +53,17 @@ export function BrowserCoverageTab({ taskId }: { taskId: string }) {
         });
     };
     const refreshSharedBrowser = () => {
-      void api.browserStatus().then((result) => {
+      return api.browserStatus().then((result) => {
         if (alive) setSharedBrowser(result);
       }).catch(() => {
         if (alive) setSharedBrowser(null);
       });
     };
-    refresh();
-    refreshSharedBrowser();
-    const stop = setVisibleInterval(() => {
-      refresh();
-      refreshSharedBrowser();
+    const initial = Promise.all([refresh(), refreshSharedBrowser()]);
+    const stop = setVisibleInterval(async () => {
+      await initial;
+      if (!alive) return;
+      await Promise.all([refresh(), refreshSharedBrowser()]);
     }, 5000);
     return () => {
       alive = false;

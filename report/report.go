@@ -72,7 +72,16 @@ func Markdown(in Input) string {
 
 	// summary
 	fmt.Fprintf(&b, "## Summary\n\n")
-	fmt.Fprintf(&b, "- Confirmed findings: **%d**\n", len(in.Findings))
+	verified := 0
+	for _, n := range in.Findings {
+		q := qualityFromRows(n.ID, in.Quality)
+		if !q.Unavailable && !q.Missing && q.Verification == db.VerificationVerified && q.PoE >= 3 && q.TrafficCount > 0 {
+			verified++
+		}
+	}
+	fmt.Fprintf(&b, "- Recorded findings: **%d**\n", len(in.Findings))
+	fmt.Fprintf(&b, "- Findings with verified response evidence: **%d**\n", verified)
+	fmt.Fprintf(&b, "- Findings requiring verification: **%d**\n", len(in.Findings)-verified)
 	fmt.Fprintf(&b, "- Assets: ")
 	var types []string
 	for t := range in.AssetCounts {

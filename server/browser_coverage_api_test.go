@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,7 +63,7 @@ func TestReadBrowserCoverageSanitized(t *testing.T) {
 	if item.Stage != "route_visited" || item.Requests != 19 ||
 		item.AuthenticatedRoles != 1 || item.ExpectedRoles != 2 ||
 		item.APIEndpointsObserved != 1 ||
-		item.OutstandingGaps != 1 || item.CoverageComplete {
+		item.OutstandingGaps != 3 || item.CoverageComplete {
 		t.Fatalf("unexpected sanitized view: %+v", item)
 	}
 	encoded, _ := json.Marshal(got)
@@ -173,6 +174,28 @@ func TestReadBrowserCoverageNoTaskOrSymlink(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(dir, "assessment-input.json")); err == nil {
 		if got := readBrowserCoverage(base, "78"); got.Available {
 			t.Fatal("symlinked browser report must be refused")
+		}
+	}
+}
+
+func TestReadBrowserCoverageOrdersNumericIntents(t *testing.T) {
+	base := t.TempDir()
+	for i := 1; i <= 30; i++ {
+		dir := filepath.Join(base, "tasks", "51", fmt.Sprintf("i%d", i))
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "browser-progress.json"), []byte(`{"schema":1,"state":"running","events":[{"stage":"run_started"}]}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := readBrowserCoverage(base, "51")
+	if len(got.Intents) != 24 || got.Intents[0].IntentID != 30 || got.Intents[23].IntentID != 7 {
+		t.Fatalf("wrong numeric ordering: %+v", got.Intents)
+	}
+	for _, id := range []string{"0", "-1", "+51", "051", "51/../51"} {
+		if readBrowserCoverage(base, id).Available {
+			t.Fatalf("noncanonical task accepted: %q", id)
 		}
 	}
 }

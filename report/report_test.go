@@ -60,6 +60,28 @@ func reportNode(id int64, severity, name string) *db.Node {
 	return &db.Node{ID: id, Kind: db.KindFinding, Payload: []byte(payload)}
 }
 
+func TestMarkdownSummaryRespectsVerification(t *testing.T) {
+	findings := []*db.Node{reportNode(1, "high", "verified"), reportNode(2, "high", "candidate"), reportNode(3, "high", "missing"), reportNode(4, "high", "no evidence")}
+	rows := map[int64]db.FindingQuality{
+		1: {FindingMeta: db.FindingMeta{TrafficCount: 2}, PoeLevel: 3, VerificationStatus: db.VerificationVerified},
+		2: {PoeLevel: 3, VerificationStatus: db.VerificationUnverified},
+		4: {PoeLevel: 3, VerificationStatus: db.VerificationVerified},
+	}
+	md := Markdown(Input{Findings: findings, Quality: rows})
+	for _, want := range []string{"Recorded findings: **4**", "Findings with verified response evidence: **1**", "Findings requiring verification: **3**"} {
+		if !strings.Contains(md, want) {
+			t.Fatalf("missing %q", want)
+		}
+	}
+	if strings.Contains(md, "Confirmed findings") {
+		t.Fatal("unverified findings inflated confirmed summary")
+	}
+	md = Markdown(Input{Findings: findings})
+	if !strings.Contains(md, "Findings with verified response evidence: **0**") {
+		t.Fatal("unavailable quality inflated summary")
+	}
+}
+
 // A finding with a populated standalone row must show its whole defensibility
 // footprint: record id, poe level, verification state, bound evidence count, the
 // two attestations, and the reporter-written body.
