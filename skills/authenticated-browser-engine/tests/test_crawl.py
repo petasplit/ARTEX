@@ -7,7 +7,7 @@ from unittest.mock import patch, Mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from crawl import _otp_code, _secret, _wait_for_otp, save_private_json, _safe_route, _login, _role_routes
+from crawl import _otp_code, _secret, _wait_for_otp, save_private_json, _safe_route, _login, _role_routes, _fresh_context
 from model import new_ledger, validate_plan
 
 PLAN = {
@@ -55,6 +55,16 @@ class BrowserRunnerTests(unittest.TestCase):
             with self.subTest(key=key, value=value):
                 with self.assertRaises(ValueError):
                     validate_plan({**PLAN, key: value})
+
+    def test_failed_context_setup_closes_browser_context(self):
+        ledger = new_ledger(validate_plan(PLAN))
+        browser = Mock()
+        context = browser.new_context.return_value
+        context.route_web_socket.side_effect = RuntimeError("socket setup failed")
+        with self.assertRaisesRegex(RuntimeError, "socket setup failed"):
+            _fresh_context(browser, ledger, 2000, role="test")
+        context.close.assert_called_once()
+        context.new_page.assert_not_called()
 
     def test_waits_for_configured_otp_file(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -18,7 +18,7 @@ from session_vault import SessionVaultError, store, restore, discard
 from sso_popup import popup_sso_login
 from progress import ProgressRecorder
 from managed_cdp import connect_managed, managed_cdp_endpoint
-from checkpoint import plan_digest, incomplete_inventory
+from checkpoint import plan_digest, incomplete_inventory, exclusive_checkpoint
 from plan_integrity import APPROVED_PLAN_ENV, verify_approved_plan
 from auth_flow import login_steps
 from otp_inbox import OTPInbox
@@ -161,34 +161,39 @@ def _fresh_context(browser, ledger, timeout_ms: int, state=None, *, role: str = 
     if state is not None:
         opts["storage_state"] = state
     context = browser.new_context(**opts)
-
-    def scoped_route(route):
-        try:
-            if ledger.request(route.request.url):
-                route.continue_()
-            else:
+    try:
+        def scoped_route(route):
+            try:
+                if ledger.request(route.request.url):
+                    route.continue_()
+                else:
+                    route.abort()
+            except Exception:
                 route.abort()
-        except Exception:
-            route.abort()
 
-    context.route("**/*", scoped_route)
-    # HTTP interception does not cover WebSockets. Register the independent
-    # WebSocket gate BEFORE creating a page to avoid an unmetered handshake.
-    # Unsupported Playwright versions must fail closed.
-    if not hasattr(context, "route_web_socket"):
-        context.close()
-        raise RuntimeError("websocket_interception_required")
-    context.route_web_socket("**/*", lambda ws: route_websocket(
-        ws, ledger, websocket_config or {"websocket_policy": "block"}))
-    if role:
-        # Observe only XHR/fetch calls made after the role's authenticated
-        # marker has been verified. The ledger excludes IdPs and off-origin
-        # requests and records no headers, query strings or request bodies.
-        context.on("request", lambda request: ledger.observe_api(
-            role, request.url, request.method, request.resource_type))
-    page = context.new_page()
-    page.set_default_timeout(timeout_ms)
-    return context, page
+        context.route("**/*", scoped_route)
+        # HTTP interception does not cover WebSockets. Register the independent
+        # WebSocket gate BEFORE creating a page to avoid an unmetered handshake.
+        # Unsupported Playwright versions must fail closed.
+        if not hasattr(context, "route_web_socket"):
+            raise RuntimeError("websocket_interception_required")
+        context.route_web_socket("**/*", lambda ws: route_websocket(
+            ws, ledger, websocket_config or {"websocket_policy": "block"}))
+        if role:
+            # Observe only XHR/fetch calls made after the role's authenticated
+            # marker has been verified. The ledger excludes IdPs and off-origin
+            # requests and records no headers, query strings or request bodies.
+            context.on("request", lambda request: ledger.observe_api(
+                role, request.url, request.method, request.resource_type))
+        page = context.new_page()
+        page.set_default_timeout(timeout_ms)
+        return context, page
+    except Exception:
+        try:
+            context.close()
+        except Exception:
+            pass
+        raise
 
 
 def _try_restore_session(page, role: dict, ledger, config: dict,
@@ -229,6 +234,14 @@ def _role_routes(ledger, config: dict, plan: dict) -> list[str]:
 
 def run(plan: dict, progress: ProgressRecorder | None = None, *, managed: bool = False,
         checkpoint_path: Path | None = None) -> dict:
+    if checkpoint_path is not None:
+        with exclusive_checkpoint(checkpoint_path):
+            return _run(plan, progress, managed=managed, checkpoint_path=checkpoint_path)
+    return _run(plan, progress, managed=managed, checkpoint_path=None)
+
+
+def _run(plan: dict, progress: ProgressRecorder | None = None, *, managed: bool = False,
+         checkpoint_path: Path | None = None) -> dict:
     config = validate_plan(plan)
     timeout_ms = config["navigation_timeout_ms"]
     cap_links = config["max_links_per_page"]
@@ -444,7 +457,8 @@ def main() -> None:
     except RuntimeError as e:
         # Do not expose secrets or browser page contents in error output.
         parser.error(str(e))
-    save_private_json(args.out, report)
+    # run() has already persisted the final report while holding the intent
+    # directory lock. A second write here could race a newly started run.
     print(json.dumps({"coverage_complete": report["coverage_complete"],
                       "roles": len(report["sessions"]),
                       "gaps": len(report["gaps"]),

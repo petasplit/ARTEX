@@ -1,4 +1,6 @@
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -6,7 +8,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from checkpoint import plan_digest, incomplete_inventory
+from checkpoint import plan_digest, incomplete_inventory, exclusive_checkpoint
 from model import validate_plan
 
 PLAN = {
@@ -84,6 +86,10 @@ class CheckpointTests(unittest.TestCase):
         self.assertEqual(incomplete_inventory(self.path, self.config, self.digest), ([], 0))
         self.write(request_budget={"used": 200})
         self.assertEqual(incomplete_inventory(self.path, self.config, self.digest), ([], 0))
+        self.write(request_budget=[])
+        self.assertEqual(incomplete_inventory(self.path, self.config, self.digest), ([], 0))
+        self.write(routes=[{"url": "http://127.0.0.1:8349/settings", "requires_auth": "yes"}])
+        self.assertEqual(incomplete_inventory(self.path, self.config, self.digest), ([], 0))
 
     def test_symlink_checkpoint_refused(self):
         self.write()
@@ -93,6 +99,42 @@ class CheckpointTests(unittest.TestCase):
         except OSError:
             self.skipTest("symlink not available")
         self.assertEqual(incomplete_inventory(alias, self.config, self.digest), ([], 0))
+
+    def test_checkpoint_lock_blocks_another_process_and_recovers(self):
+        script = ("import sys\nfrom pathlib import Path\n"
+                  "from checkpoint import exclusive_checkpoint\n"
+                  "with exclusive_checkpoint(Path(sys.argv[1])):\n    pass\n")
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "scripts")
+        def child():
+            return subprocess.run([sys.executable, "-c", script, str(self.path)],
+                                  env=env, capture_output=True, text=True, timeout=5)
+        with exclusive_checkpoint(self.path):
+            self.assertEqual(child().returncode, 1)
+            self.assertFalse(self.path.exists())
+        self.assertEqual(child().returncode, 0)
+        self.assertTrue((self.path.parent / ".browser-assessment.lock").exists())
+
+    def test_lock_releases_after_exception_and_rejects_symlink(self):
+        with self.assertRaisesRegex(ValueError, "simulated_failure"):
+            with exclusive_checkpoint(self.path):
+                raise ValueError("simulated_failure")
+        with exclusive_checkpoint(self.path):
+            pass
+        alias = self.path.parent / "alias.json"
+        alias.symlink_to(self.path)
+        with self.assertRaisesRegex(RuntimeError, "browser_checkpoint_path_is_symlink"):
+            with exclusive_checkpoint(alias):
+                pass
+
+    def test_lock_file_symlink_rejected(self):
+        marker = self.path.parent / "private.txt"
+        marker.write_text("keep", encoding="utf-8")
+        (self.path.parent / ".browser-assessment.lock").symlink_to(marker)
+        with self.assertRaisesRegex(RuntimeError, "browser_checkpoint_lock_unavailable"):
+            with exclusive_checkpoint(self.path):
+                pass
+        self.assertEqual(marker.read_text(encoding="utf-8"), "keep")
 
 
 if __name__ == "__main__":

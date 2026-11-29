@@ -8,10 +8,59 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import stat
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from model import canonical
+
+
+@contextmanager
+def exclusive_checkpoint(path: Path):
+    """Allow one browser assessment per output directory on a local filesystem.
+
+    Keep the lock inode after release: unlinking it would let a second process
+    lock a new inode while an older process still owns the old one.
+    """
+    if path.is_symlink() or path.parent.is_symlink():
+        raise RuntimeError("browser_checkpoint_path_is_symlink")
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    lock_path = path.parent / ".browser-assessment.lock"
+    flags = os.O_CREAT | os.O_RDWR
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        fd = os.open(lock_path, flags, 0o600)
+    except OSError:
+        raise RuntimeError("browser_checkpoint_lock_unavailable") from None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or lock_path.is_symlink():
+            raise RuntimeError("browser_checkpoint_lock_unavailable")
+        try:
+            if os.name == "nt":
+                import msvcrt
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise RuntimeError("browser_run_already_active") from None
+        try:
+            if path.is_symlink():
+                raise RuntimeError("browser_checkpoint_path_is_symlink")
+            yield
+        finally:
+            if os.name == "nt":
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
 
 
 def plan_digest(config: dict, plan: dict) -> str:
@@ -45,10 +94,19 @@ def incomplete_inventory(path: Path, config: dict, digest: str) -> tuple[list[tu
     if path.is_symlink():
         return [], 0
     try:
-        st = path.stat()
-        if not path.is_file() or st.st_size < 2 or st.st_size > (2 << 20):
-            return [], 0
-        data = json.loads(path.read_text(encoding="utf-8"))
+        flags = os.O_RDONLY
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        fd = os.open(path, flags)
+        with os.fdopen(fd, "rb") as src:
+            st = os.fstat(src.fileno())
+            if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or
+                    st.st_size < 2 or st.st_size > (2 << 20)):
+                return [], 0
+            raw = src.read((2 << 20) + 1)
+            if len(raw) > (2 << 20):
+                return [], 0
+        data = json.loads(raw.decode("utf-8"))
         if not isinstance(data, dict):
             return [], 0
         if (data.get("schema") != 1 or
@@ -62,6 +120,8 @@ def incomplete_inventory(path: Path, config: dict, digest: str) -> tuple[list[tu
         if not isinstance(stamp, int) or stamp < now - 86400 or stamp > now + 300:
             return [], 0
         budget = data.get("request_budget", {})
+        if not isinstance(budget, dict):
+            return [], 0
         used = budget.get("used")
         if (not isinstance(used, int) or isinstance(used, bool) or
                 used < 0 or used > config["max_requests"]):
@@ -75,7 +135,7 @@ def incomplete_inventory(path: Path, config: dict, digest: str) -> tuple[list[tu
             if not isinstance(row, dict):
                 return [], 0
             raw = row.get("url")
-            if not isinstance(raw, str):
+            if not isinstance(raw, str) or type(row.get("requires_auth")) is not bool:
                 return [], 0
             safe = canonical(raw, config["base"], config["origins"])
             # Do not accept secret-bearing query strings or noncanonical paths
