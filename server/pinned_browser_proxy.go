@@ -35,7 +35,7 @@ type pinnedBrowserProxy struct {
 	allowed  map[string]bool
 	taskID   int64
 	mu       sync.Mutex
-	tunnels  map[net.Conn]bool
+	tunnels       map[net.Conn]bool
 	activeTunnels int
 }
 
@@ -197,10 +197,6 @@ func (p *pinnedBrowserProxy) connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := intercept.WithTargetScope(r.Context(), p.scope)
-	if err := networkquota.Reserve(ctx, p.taskID); err != nil {
-		http.Error(w, "shared tunnel budget exhausted", http.StatusTooManyRequests)
-		return
-	}
 	// HTTPS hides individual HTTP exchanges from this proxy. Bound tunnel
 	// concurrency and total transfer separately from the shared request
 	// budget, preventing one CONNECT from creating an unbounded stream.
@@ -217,6 +213,10 @@ func (p *pinnedBrowserProxy) connect(w http.ResponseWriter, r *http.Request) {
 		p.activeTunnels--
 		p.mu.Unlock()
 	}()
+	if err := networkquota.Reserve(ctx, p.taskID); err != nil {
+		http.Error(w, "shared tunnel budget exhausted", http.StatusTooManyRequests)
+		return
+	}
 	upstream, err := intercept.PinnedDialer("run_managed_browser_plan", true)(ctx, "tcp", r.Host)
 	if err != nil {
 		http.Error(w, "native IP target pin denied or target unavailable", http.StatusForbidden)
