@@ -96,6 +96,12 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 				if !m.Enabled {
 					continue
 				}
+				// MCP executables can open arbitrary sockets during initialization,
+				// before their registered tool calls reach ToolResolve. In strict
+				// quota mode never spawn a third-party MCP process at all.
+				if strictQuotaEnabled() {
+					continue
+				}
 				directVisible := want[m.ID]
 				skillGated := gated[m.Name]
 				if !directVisible && !skillGated {
