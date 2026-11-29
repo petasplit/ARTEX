@@ -359,6 +359,14 @@ ON CONFLICT (agent_id,resource_kind,resource_id,mcp_tool_name) DO NOTHING`); err
 			return fmt.Errorf("record pentest browser default: %w", err)
 		}
 	}
+	// Make each configured, enabled MCP server available to the pentest agent.
+	// An explicit per-agent disable is retained by the conflict rule.
+	if _, err := d.Exec(`INSERT INTO agent_visibility(agent_id,resource_kind,resource_id,enabled)
+SELECT a.id,'mcp',m.id,true FROM agents a CROSS JOIN mcp_servers m
+WHERE a.key='pentest' AND m.enabled
+ON CONFLICT (agent_id,resource_kind,resource_id,mcp_tool_name) DO NOTHING`); err != nil {
+		return fmt.Errorf("seed pentest MCP visibility: %w", err)
+	}
 	// NOTE: the placeholder ScopeSentry data-source MCP (empty URL + empty X-API-Key,
 	// disabled) is seeded directly in schema.sql §F so a raw `psql < schema.sql` init
 	// also gets it. schema.sql is Exec'd on every startup, so it stays idempotent.
