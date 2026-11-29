@@ -195,3 +195,24 @@ func TestManagedBrowserToolCannotSelfAuthorize(t *testing.T) {
 		t.Fatalf("normal policy refusal should return tool error result: %v", err)
 	}
 }
+
+func TestManagedBrowserBundledPythonNeverUsesExternalInterpreter(t *testing.T) {
+	bundled := filepath.Join(t.TempDir(), "python.exe")
+	t.Setenv("ARTEX_BUNDLED_PYTHON", bundled)
+	if got, _ := managedBrowserPython(); got != "" {
+		t.Fatalf("missing bundled interpreter silently fell back to %q", got)
+	}
+	if err := os.WriteFile(bundled, []byte("fake python for path detection"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, argv := managedBrowserPython(); got != bundled || len(argv) != 0 {
+		t.Fatalf("bundled Python path not selected: %q args=%v", got, argv)
+	}
+	link := filepath.Join(filepath.Dir(bundled), "linked-python.exe")
+	if err := os.Symlink(bundled, link); err == nil {
+		t.Setenv("ARTEX_BUNDLED_PYTHON", link)
+		if got, _ := managedBrowserPython(); got != "" {
+			t.Fatal("bundled interpreter symlink must not be executed")
+		}
+	}
+}
