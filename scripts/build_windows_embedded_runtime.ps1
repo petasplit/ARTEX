@@ -67,19 +67,7 @@ if ($LASTEXITCODE -ne 0) { throw "Bundled Node executable cannot start" }
 Copy-Item -LiteralPath (Join-Path $workspace "skills") -Destination (Join-Path $payload "skills") -Recurse
 # Generate a tamper-evident dependency inventory included *inside* the
 # compiled Go archive. ARTEX checks it against the embedded bytes on startup.
-$chromiumMain = @($chromiumExe | Where-Object { $_.FullName -match '[\\/]chrome-win64[\\/]chrome.exe
-if (-not (Test-Path -LiteralPath (Join-Path $payload "skills/authenticated-browser-engine/scripts/crawl.py"))) { throw "Browser skill missing" }
-
-$target = Join-Path $workspace $Output
-New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
-if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force }
-Compress-Archive -Path (Join-Path $payload "*") -DestinationPath $target -CompressionLevel Optimal
-if (-not (Test-Path -LiteralPath $target)) { throw "Embedded runtime ZIP not generated" }
-$size = (Get-Item -LiteralPath $target).Length
-Write-Host "Packed Python, Playwright, Chromium and skills: $size bytes"
-if ($size -lt 30000000 -or $size -gt 1700000000) { throw "Unreasonable bundled runtime size" }
-Write-Host "Embedded payload SHA256: $((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash)"
- })
+$chromiumMain = @($chromiumExe | Where-Object { $_.FullName -match '[\\/]chrome-win64[\\/]chrome.exe$' })
 if ($chromiumMain.Count -ne 1) { throw "Expected exactly one full Chromium executable" }
 $nodeVersion = (& (Join-Path $nodeDir "node.exe") --version).Trim()
 $pythonHash = (Get-FileHash -LiteralPath $interpreter -Algorithm SHA256).Hash.ToLowerInvariant()
