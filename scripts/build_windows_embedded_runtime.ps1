@@ -39,6 +39,23 @@ if ($LASTEXITCODE -ne 0) { throw "Embeddable Python cannot import dependencies" 
 
 $chromiumExe = @(Get-ChildItem -LiteralPath $browserPath -Recurse -File -Filter "chrome.exe" | Where-Object { $_.FullName -match "chromium-[0-9]+" })
 if ($chromiumExe.Count -lt 1) { throw "Playwright Chromium executable absent" }
+# Bundle the native Playwright MCP runtime as well. ARTEX's seeded
+# browser MCP expects the playwright-mcp command; users must not need Node,
+# npm, npx or a package-registry download after installation.
+$nodeSource = (Get-Command node.exe -ErrorAction Stop).Source
+$nodeDir = Join-Path $payload "node"
+$mcpDir = Join-Path $payload "mcp"
+$binDir = Join-Path $payload "bin"
+New-Item -ItemType Directory -Force -Path $nodeDir, $mcpDir, $binDir | Out-Null
+Copy-Item -LiteralPath $nodeSource -Destination (Join-Path $nodeDir "node.exe")
+npm install --prefix $mcpDir --save-exact --ignore-scripts --no-audit --no-fund "@playwright/mcp@0.0.86"
+if ($LASTEXITCODE -ne 0) { throw "Pinned Playwright MCP package installation failed" }
+if (-not (Test-Path -LiteralPath (Join-Path $mcpDir "node_modules/@playwright/mcp/cli.js"))) { throw "Playwright MCP CLI missing" }
+$wrapper = Join-Path $binDir "playwright-mcp.cmd"
+@('@echo off', '"%~dp0..\node\node.exe" "%~dp0..\mcp\node_modules\@playwright\mcp\cli.js" %*') | Set-Content -LiteralPath $wrapper -Encoding ascii
+& (Join-Path $nodeDir "node.exe") --version
+if ($LASTEXITCODE -ne 0) { throw "Bundled Node executable cannot start" }
+
 Copy-Item -LiteralPath (Join-Path $workspace "skills") -Destination (Join-Path $payload "skills") -Recurse
 if (-not (Test-Path -LiteralPath (Join-Path $payload "skills/authenticated-browser-engine/scripts/crawl.py"))) { throw "Browser skill missing" }
 
