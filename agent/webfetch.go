@@ -5,13 +5,23 @@ import (
 	"encoding/json"
 	"net/url"
 	"net/http"
+	"os"
 	"strconv"
+	"strings"
 
 	"github.com/Autumn-27/artex/egress"
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/artex/networkquota"
 	actool "github.com/Autumn-27/norma/tool"
 )
+
+// strictQuotaAllowsNativeSearch is false while the operator requires
+// complete metering. Norma's SDK WebSearch tool is constructed *after*
+// ARTEX's ToolResolve hook and is not covered by its tool-call filter or
+// shared SQLite HTTP-request ledger.
+func strictQuotaAllowsNativeSearch() bool {
+	return strings.TrimSpace(os.Getenv("ARTEX_NETWORK_QUOTA_STRICT")) != "1"
+}
 
 // withWebFetch returns tools plus the WebFetch tool of an agent session. Every
 // agent kind builds WebFetch here, one tool per run, so that its configuration
