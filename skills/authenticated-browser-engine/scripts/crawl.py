@@ -23,6 +23,7 @@ from checkpoint import plan_digest, incomplete_inventory
 from plan_integrity import APPROVED_PLAN_ENV, verify_approved_plan
 from auth_flow import login_steps
 from shared_quota import SharedQuota
+from websocket_policy import route_websocket
 
 
 def _secret(role: dict, field: str) -> str:
@@ -156,7 +157,7 @@ def _collect_links(page, cap: int) -> list[str]:
         return []
 
 
-def _fresh_context(browser, ledger, timeout_ms: int, state=None, *, role: str = ""):
+def _fresh_context(browser, ledger, timeout_ms: int, state=None, *, role: str = "", websocket_config=None):
     opts = {"accept_downloads": False, "service_workers": "block"}
     if state is not None:
         opts["storage_state"] = state
@@ -172,6 +173,14 @@ def _fresh_context(browser, ledger, timeout_ms: int, state=None, *, role: str = 
             route.abort()
 
     context.route("**/*", scoped_route)
+    # HTTP interception does not cover WebSockets. Register the independent
+    # WebSocket gate BEFORE creating a page to avoid an unmetered handshake.
+    # Unsupported Playwright versions must fail closed.
+    if not hasattr(context, "route_web_socket"):
+        context.close()
+        raise RuntimeError("websocket_interception_required")
+    context.route_web_socket("**/*", lambda ws: route_websocket(
+        ws, ledger, websocket_config or {"websocket_policy": "block"}))
     if role:
         # Observe only XHR/fetch calls made after the role's authenticated
         # marker has been verified. The ledger excludes IdPs and off-origin
@@ -284,7 +293,7 @@ def run(plan: dict, progress: ProgressRecorder | None = None, *, managed: bool =
                             emit(name, "role_blocked", "session_vault_unavailable")
                             continue
 
-                    context, page = _fresh_context(browser, ledger, timeout_ms, snapshot, role=name)
+                    context, page = _fresh_context(browser, ledger, timeout_ms, snapshot, role=name, websocket_config=config)
                     try:
                         resumed = False
                         if snapshot is not None:
@@ -297,7 +306,7 @@ def run(plan: dict, progress: ProgressRecorder | None = None, *, managed: bool =
                                 if use_vault:
                                     discard(vault_dir, name)
                                 context.close()
-                                context, page = _fresh_context(browser, ledger, timeout_ms, role=name)
+                                context, page = _fresh_context(browser, ledger, timeout_ms, role=name, websocket_config=config)
 
                         if not resumed and not _login(page, role, ledger,
                                                       config["base"], timeout_ms):
