@@ -1,0 +1,72 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"testing"
+
+	actool "github.com/Autumn-27/norma/tool"
+)
+
+func quotaTestTool(name string, called *int) actool.CoreTool {
+	return wrTool(name, "test-only tool", objSchema(map[string]any{}),
+		func(_ context.Context, _ json.RawMessage) (actool.Result, error) {
+			(*called)++
+			return actool.Text("executed"), nil
+		})
+}
+
+func TestStrictQuotaRefusesUnmeteredToolsWithoutExecution(t *testing.T) {
+	t.Setenv("ARTEX_NETWORK_QUOTA_STRICT", "1")
+	t.Setenv("ARTEX_NETWORK_QUOTA_DB", filepath.Join(t.TempDir(), "quota.sqlite"))
+	t.Setenv("ARTEX_NETWORK_QUOTA_LIMIT", "3")
+	called := 0
+	input := []actool.CoreTool{
+		quotaTestTool("Bash", &called),
+		quotaTestTool("shell_open", &called),
+		quotaTestTool("mcp__scanner__run", &called),
+		quotaTestTool("web_search", &called),
+		quotaTestTool("ExecuteExtraTool", &called),
+		quotaTestTool("WebFetch", &called), // fake name cannot spoof governed transport
+		quotaTestTool("Read", &called),
+	}
+	got := strictQuotaWrapTools(input, nil)
+	for i, tool := range got {
+		result, err := tool.Call(context.Background(), json.RawMessage("{}"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i < len(got)-1 && !result.IsError {
+			t.Fatalf("unaccounted tool %q executed under strict quota", tool.Name())
+		}
+		if i == len(got)-1 && result.IsError {
+			t.Fatal("offline Read must remain available")
+		}
+	}
+	if called != 1 {
+		t.Fatalf("unmetered tool executed %d times; want only the safe local Read", called)
+	}
+}
+
+func TestStrictQuotaMalformedConfigFailsClosed(t *testing.T) {
+	t.Setenv("ARTEX_NETWORK_QUOTA_STRICT", "1")
+	t.Setenv("ARTEX_NETWORK_QUOTA_DB", "")
+	t.Setenv("ARTEX_NETWORK_QUOTA_LIMIT", "3")
+	called := 0
+	got := strictQuotaWrapTools([]actool.CoreTool{quotaTestTool("Read", &called)}, nil)
+	result, err := got[0].Call(context.Background(), json.RawMessage("{}"), nil)
+	if err != nil || !result.IsError || called != 0 {
+		t.Fatal("malformed strict budget must fail closed")
+	}
+}
+
+func TestStrictQuotaOffDoesNotChangeBaseToolIdentity(t *testing.T) {
+	t.Setenv("ARTEX_NETWORK_QUOTA_STRICT", "")
+	called := 0
+	tool := quotaTestTool("Bash", &called)
+	out := strictQuotaWrapTools([]actool.CoreTool{tool}, nil)
+	if len(out) != 1 || out[0] != tool {
+		t.Fatal("disabled strict quota unexpectedly wrapped base tools")
+	}
+}
