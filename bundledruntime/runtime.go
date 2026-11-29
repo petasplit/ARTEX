@@ -159,6 +159,7 @@ func verifyCriticalBytes(data []byte, root string) error {
 		"skills/specialist-review-suite/scripts/pipeline.py": true,
 	}
 	foundBrowser := false
+	expectedFiles := make(map[string]bool, len(reader.File))
 	for _, entry := range reader.File {
 		name := entry.Name
 		isBrowser := strings.HasPrefix(name, "browsers/chromium-") &&
@@ -166,6 +167,7 @@ func verifyCriticalBytes(data []byte, root string) error {
 		if entry.FileInfo().IsDir() {
 			continue
 		}
+		expectedFiles[filepath.Clean(filepath.FromSlash(name))] = true
 		// Hash every packaged module and browser resource, not just the
 		// top-level executables. Compromising a transitive Python/Node file
 		// is as dangerous as replacing python.exe or the Playwright CLI.
@@ -201,6 +203,30 @@ func verifyCriticalBytes(data []byte, root string) error {
 	}
 	if len(critical) != 0 || !foundBrowser {
 		return errors.New("embedded runtime missing required files")
+	}
+	// Prevent adding an untracked sitecustomize.py, .pth hook, DLL or
+	// replacement Node module to the user-cache execution directory. The
+	// only file ARTEX adds outside the compiled archive is its own marker.
+	if err := filepath.WalkDir(root, func(name string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return errors.New("bundled runtime contains an unapproved symlink")
+		}
+		rel, err := filepath.Rel(root, name)
+		if err != nil {
+			return err
+		}
+		if rel == ".bundle-sha256" || expectedFiles[rel] {
+			return nil
+		}
+		return errors.New("bundled runtime contains an unexpected file")
+	}); err != nil {
+		return err
 	}
 	return nil
 }
