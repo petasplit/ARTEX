@@ -322,8 +322,8 @@ ON CONFLICT (agent_id, var_name) DO UPDATE
 		}
 		_ = d.SetSetting("interactive_shell_default_v1", "true")
 	}
-	// Seed the built-in browser (Playwright) MCP once — DISABLED by default (the
-	// user enables it when needed), no proxy by default. The traffic-capture
+	// Seed the built-in browser (Playwright) MCP with the solo pentest agent.
+	// The traffic-capture
 	// toggle injects/strips
 	// the recording proxy + CA at runtime (server.Manager.syncBrowserMCPProxy).
 	// Insert only if absent so we never clobber user edits (args/env/enabled/
@@ -335,13 +335,29 @@ ON CONFLICT (agent_id, var_name) DO UPDATE
 	// which the image does not have; it ships Playwright's Chromium.
 	if _, err := d.Exec(`
 INSERT INTO mcp_servers(name, transport, command, args, env, enabled)
-VALUES ('browser', 'stdio', $1, $2, '{}', false)
+VALUES ('browser', 'stdio', $1, $2, '{}', true)
 ON CONFLICT (name) DO NOTHING`,
 		browserMCPCommand, browserMCPSeedArgs); err != nil {
 		return fmt.Errorf("seed browser mcp: %w", err)
 	}
 	if err := d.migrateStockBrowserMCP(); err != nil {
 		return fmt.Errorf("migrate browser mcp: %w", err)
+	}
+	// Upgrade the earlier disabled browser default once. Subsequent user toggles
+	// remain effective because the setting records that this migration ran.
+	if value, _, _ := d.GetSetting("pentest_browser_default_v1"); value != "done" {
+		if _, err := d.Exec(`UPDATE mcp_servers SET enabled=true WHERE name='browser'`); err != nil {
+			return fmt.Errorf("enable pentest browser: %w", err)
+		}
+		if _, err := d.Exec(`INSERT INTO agent_visibility(agent_id,resource_kind,resource_id,enabled)
+SELECT a.id,'mcp',m.id,true FROM agents a CROSS JOIN mcp_servers m
+WHERE a.key='pentest' AND m.name='browser'
+ON CONFLICT (agent_id,resource_kind,resource_id,mcp_tool_name) DO NOTHING`); err != nil {
+			return fmt.Errorf("bind pentest browser: %w", err)
+		}
+		if err := d.SetSetting("pentest_browser_default_v1", "done"); err != nil {
+			return fmt.Errorf("record pentest browser default: %w", err)
+		}
 	}
 	// NOTE: the placeholder ScopeSentry data-source MCP (empty URL + empty X-API-Key,
 	// disabled) is seeded directly in schema.sql §F so a raw `psql < schema.sql` init
