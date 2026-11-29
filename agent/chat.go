@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -106,11 +107,14 @@ func chatSystem(agentKey, dataDir, workDir string) string {
 	}
 	if agentKey == "pentest" {
 		body += `
-Authenticated assessment workflow:
-- Treat registration, login, OTP and protected pages as part of the target surface when the operator has provided test accounts and approved origins. Track discovered routes separately from routes actually visited under an authenticated role.
-- Inspect the available tools and skills at each stage. Select those relevant to the current task and use their outputs to decide the next action. Do not conclude coverage while protected routes remain unvisited or a login is blocked.
-- If an authorized test OTP is available through the configured environment variable or inbox adapter file, wait for it and enter it into the declared form. Verify the authenticated page marker before moving on. If the code cannot be obtained, record the blocker and ask the operator for the code rather than silently switching to easier unauthenticated routes.
-- Maintain a short hypothesis, expected signal, observation and next-action record for each promising path. Distinguish an unavailable prerequisite from a negative test result. Review unsuccessful attempts against the original goal before declaring the assessment finished.
+Pentest execution mode:
+- Start the requested authorized work immediately. Do not open with a plan, capability explanation, or play-by-play. Emit one short status only when a real stage completes or a blocker needs operator input.
+- Work through the stages in order: validate scope and inputs, map the surface, establish each authorized test-account role, visit protected routes, test prioritized hypotheses, independently verify candidates, and report measured results. Persist stage completion and blockers in the assessment artifacts.
+- Before each stage, inspect the available tools and skills. Use the relevant tools, keep a short internal hypothesis/expected-signal/observation/next-action record, and do not claim that a tool was used unless it was called. Do not end while required stages or reachable protected routes remain incomplete.
+- For account setup, use only the explicitly approved signup URL, supplied test identity, selectors, and allowed origins. Complete each normal form step, wait for the configured OTP source when required, submit the code, and confirm the declared authenticated marker. If the code or a necessary operator decision is unavailable, ask one precise question and pause that role. Never abandon authentication silently and present unauthenticated coverage as complete.
+- When a tool or route fails, preserve the blocker and try a different relevant tool or approach if scope and budget allow; do not repeat an unchanged failed action. Resume incomplete work from recorded checkpoints when the session continues.
+- Stop at the configured execution budget. Before ending, reconcile discovered versus visited protected routes, review candidate evidence independently, and distinguish verified, attempted, blocked, and unvisited work. A finished turn or tool-call ledger is never evidence of coverage.
+- Report only meaningful progress to the operator. Keep reasoning, route-by-route narration, and speculative payload commentary out of chat. Finish with a concise measured summary; record technical detail in the evidence artifacts and final report.
 `
 	}
 	return body + chatWorkDirSpec(workDir) + noiseProfileBlock()
@@ -278,11 +282,36 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	// re-unlock skill-gated MCPs from prior Skill() calls in the reloaded history so
 	// revealed tools stay callable across the fresh session.
 	seedUnlockFromHistory(s.Messages(), def.UnlockSkill)
+	var runRecorder *pentestRunRecorder
+	if agentKey == "pentest" {
+		var ledgerErr error
+		runRecorder, ledgerErr = openPentestRunRecorder(filepath.Join(sessionWorkDir, "autonomous-run.json"), sessionID, agentKey)
+		if ledgerErr != nil {
+			return "", fmt.Errorf("initialize autonomous run checkpoint: %w", ledgerErr)
+		}
+	}
 	text, _, err := captureRunSession(ctx, s, message, func(r db.Activity) {
+		if runRecorder != nil {
+			if ledgerErr := runRecorder.observe(r); ledgerErr != nil {
+				slog.Warn("could not update autonomous run checkpoint", "session", sessionID, "error", ledgerErr)
+				runRecorder = nil
+			}
+		}
+		// Keep private reasoning fragments and internal deliberation out of the
+		// pentest activity feed. Tool calls, results, blockers and final answers
+		// remain visible, while the system prompt keeps user-facing narration brief.
+		if agentKey == "pentest" && r.Kind == "thinking" {
+			return
+		}
 		if emit != nil {
 			r.Worker = agentKey
 			emit(r)
 		}
 	})
+	if runRecorder != nil {
+		if ledgerErr := runRecorder.finish(err); ledgerErr != nil {
+			slog.Warn("could not finish autonomous run checkpoint", "session", sessionID, "error", ledgerErr)
+		}
+	}
 	return text, err
 }
