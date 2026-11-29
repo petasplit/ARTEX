@@ -4,7 +4,7 @@ on:
   push:
     branches: [feature/adaptive-lab-windows-build]
   pull_request:
-    branches: [main]
+    branches: [main, feature/adaptive-lab-windows-build]
     types: [opened, synchronize, reopened, edited, labeled]
   workflow_dispatch:
 
