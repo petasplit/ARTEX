@@ -1,0 +1,407 @@
+name: ARTEX enhanced Windows build
+
+on:
+  push:
+    branches: [feature/adaptive-lab-windows-build]
+  pull_request:
+    branches: [main, feature/adaptive-lab-windows-build]
+    types: [opened, synchronize, reopened, edited, labeled, ready_for_review]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows-amd64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Go formatting diagnostics
+        run: |
+          files=$(gofmt -l $(git ls-files '*.go'))
+          if [ -n "$files" ]; then
+            echo "gofmt required for:"
+            echo "$files"
+            while IFS= read -r f; do gofmt -d "$f" || true; done <<< "$files"
+            exit 1
+          fi
+      - name: Install vault test dependency
+        run: python3 -m pip install cryptography
+      - name: Test Python components
+        run: |
+          python3 -m unittest discover -s skills/adaptive-payload-engine/tests -p 'test_*.py' -v
+          python3 -m unittest discover -s skills/specialist-review-suite/tests -p 'test_*.py' -v
+          python3 -m unittest discover -s skills/local-tool-harness/tests -p 'test_*.py' -v
+          python3 -m unittest discover -s skills/browser-assessment-export/tests -p 'test_*.py' -v
+          python3 -m unittest discover -s skills/authenticated-browser-engine/tests -p 'test_*.py' -v
+          python3 -m unittest discover -s skills/provider-auth-regression/tests -p 'test_*.py' -v
+      - name: Test native planner and browser accounting
+        run: |
+          go test ./agent -run 'Test(AdaptiveTestingGuide|OfflineSpecialistReview|SpecialistReviewRequiresOptIn|ExplicitAuthenticatedCoverageGoal|BrowserCheckpointComplete|AuthenticatedCoverageGoalGate|OfflineBrowserProgressSummaries|OfflineBrowserProgressMalformedIgnored|OfflineNativeBrowserSummary|OfflineNativeBrowserUnknownStatusIgnored|WebFetchRedirectUsesOneQuotaPerHTTPHop|WebFetchRedirectStopsWhenOnlyFirstHopIsBudgeted|WebFetchSharedQuotaNeverRetriesOutsideConfiguredProxy)
+          go test ./server -run 'Test(NativeBrowser|ReadBrowserCoverage|ManagedBrowser|PinnedBrowser|StrictQuota)' -count=1
+          go test ./networkquota -count=1
+          go test ./egress -count=1
+          go test ./bundledruntime -count=1
+      - name: Frontend static export
+        working-directory: web
+        run: |
+          npm ci
+          npm run build:static
+      - name: Build Windows amd64 portable executable
+        env:
+          ARTEX_SKIP_FRONTEND: "1"
+          ARTEX_SKIP_NPM_CI: "1"
+          ARTEX_BUILD_VERSION: "adaptive-native-browser-dev"
+          ARTEX_PACKAGE: "1"
+          ARTEX_PACKAGE_DIR: "dist"
+          ARTEX_COMPRESS: "0"
+        run: |
+          mkdir -p server/webui/dist
+          cp -a web/out/. server/webui/dist/
+          ./build.sh --target windows/amd64
+      - name: Verify archive and generate checksum
+        run: |
+          ls -lh dist/*.zip
+          sha256sum dist/*.zip > dist/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: artex-windows-amd64-native-browser
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS
+          retention-days: 14
+
+  windows-native-smoke:
+    needs: windows-amd64
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download exact Windows build from this workflow
+        uses: actions/download-artifact@v4
+        with:
+          name: artex-windows-amd64-native-browser
+          path: incoming
+      - name: Verify portable package and run executable on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archives = @(Get-ChildItem -LiteralPath incoming -File -Filter '*.zip')
+          if ($archives.Count -ne 1) {
+            throw "Expected one Windows release ZIP; got $($archives.Count)"
+          }
+          $checks = Get-Content -LiteralPath 'incoming/SHA256SUMS' -Raw
+          $expected = ($checks -split '\s+')[0]
+          $actual = (Get-FileHash -LiteralPath $archives[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if (-not $expected -or $expected -ne $actual) {
+            throw 'Release ZIP checksum mismatch'
+          }
+          Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath unpacked
+          $binaries = @(Get-ChildItem unpacked -Recurse -File -Filter artex.exe)
+          if ($binaries.Count -ne 1) {
+            throw "Expected one packaged artex.exe; got $($binaries.Count)"
+          }
+          $root = Split-Path -Parent $binaries[0].FullName
+          if (-not (Test-Path -LiteralPath (Join-Path $root 'start.bat'))) {
+            throw 'Portable Windows startup script missing'
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $root 'config.example.json'))) {
+            throw 'Portable Windows config template missing'
+          }
+          $skills = @(Get-ChildItem (Join-Path $root 'skills') -Recurse -File -Filter SKILL.md)
+          if ($skills.Count -lt 31) {
+            throw "Expected at least 31 packaged skills, got $($skills.Count)"
+          }
+          $stdout = Join-Path $env:RUNNER_TEMP 'artex-help-stdout.txt'
+          $stderr = Join-Path $env:RUNNER_TEMP 'artex-help-stderr.txt'
+          $p = Start-Process -FilePath $binaries[0].FullName -ArgumentList '-h' -WorkingDirectory $root -NoNewWindow -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          if ($p.ExitCode -ne 0) {
+            throw "Windows executable help launch failed with exit code $($p.ExitCode)"
+          }
+          $help = (Get-Content -LiteralPath $stderr -Raw) + (Get-Content -LiteralPath $stdout -Raw)
+          if (-not $help.Contains('shared-browser') -or -not $help.Contains('addr')) {
+            throw 'Executable did not print expected ARTEX command-line options'
+          }
+          Write-Host "Windows native executable smoke: PASS ($($skills.Count) skills)"
+          Write-Host "Release ZIP SHA256: $actual"
+
+  # Optional large single-file Windows edition. The build downloads and
+  # embeds Python, its wheels, Chromium and all ARTEX skills at build time.
+  # No Python, pip, Node, Playwright or browser download is needed on user PCs.
+  windows-self-contained:
+    needs: windows-amd64
+    runs-on: windows-latest
+    timeout-minutes: 110
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          architecture: x64
+      - name: Build frontend for self-contained binary
+        shell: pwsh
+        run: |
+          Push-Location web
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
+          npm run build:static
+          if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }
+          Pop-Location
+          New-Item -ItemType Directory -Force -Path server/webui/dist | Out-Null
+          Get-ChildItem web/out -Force | Copy-Item -Destination server/webui/dist -Recurse -Force
+      - name: Bundle official Windows Python, Playwright, Chromium and ARTEX skills
+        shell: pwsh
+        run: ./scripts/build_windows_embedded_runtime.ps1
+      - name: Test archive extraction and build all-in-one ARTEX executable
+        shell: pwsh
+        run: |
+          go test ./bundledruntime ./networkquota ./egress -count=1
+          if ($LASTEXITCODE -ne 0) { throw "runtime and quota tests failed" }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          go build -tags "embedui artex_embedded_runtime" -trimpath -ldflags "-s -w -X main.version=selfcontained-dev" -o dist/artex-selfcontained-windows-amd64.exe ./cmd/artex
+          if ($LASTEXITCODE -ne 0) { throw "self-contained Go executable build failed" }
+      - name: Real Windows smoke with no external Python or Chromium installation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path 'dist/artex-selfcontained-windows-amd64.exe').Path
+          $oldPath = $env:PATH
+          # The executable must locate its embedded runtime, never py.exe on PATH.
+          $env:PATH = "C:\Windows\System32;C:\Windows"
+          try {
+            & $exe -verify-bundled-runtime
+            if ($LASTEXITCODE -ne 0) { throw "embedded Python/Chromium import smoke failed" }
+          } finally {
+            $env:PATH = $oldPath
+          }
+          $size = (Get-Item -LiteralPath $exe).Length
+          if ($size -lt 100000000) { throw "all-in-one EXE is suspiciously small: $size" }
+          Write-Host "All-in-one ARTEX Windows executable PASS ($size bytes)"
+      - name: SHA-256 single-executable manifest
+        shell: pwsh
+        run: |
+          $file = "dist/artex-selfcontained-windows-amd64.exe"
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
+          "$hash  artex-selfcontained-windows-amd64.exe" | Set-Content -Path "dist/SELFCONTAINED-SHA256SUMS.txt" -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: artex-windows-amd64-single-exe-with-python-chromium-skills
+          path: |
+            dist/artex-selfcontained-windows-amd64.exe
+            dist/SELFCONTAINED-SHA256SUMS.txt
+          retention-days: 14
+
+  browser-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Playwright, AES-GCM and Chromium
+        run: |
+          python -m pip install playwright cryptography
+          python -m playwright install --with-deps chromium
+      - name: Exercise local test-account login, SSO popup and session vault
+        run: python -m unittest discover -s skills/authenticated-browser-engine/tests_e2e -p 'test_*.py' -v
+ -count=1
+          go test ./server -run 'Test(NativeBrowser|ReadBrowserCoverage|ManagedBrowser|PinnedBrowser)' -count=1
+          go test ./networkquota -count=1
+          go test ./egress -count=1
+      - name: Frontend static export
+        working-directory: web
+        run: |
+          npm ci
+          npm run build:static
+      - name: Build Windows amd64 portable executable
+        env:
+          ARTEX_SKIP_FRONTEND: "1"
+          ARTEX_SKIP_NPM_CI: "1"
+          ARTEX_BUILD_VERSION: "adaptive-native-browser-dev"
+          ARTEX_PACKAGE: "1"
+          ARTEX_PACKAGE_DIR: "dist"
+          ARTEX_COMPRESS: "0"
+        run: |
+          mkdir -p server/webui/dist
+          cp -a web/out/. server/webui/dist/
+          ./build.sh --target windows/amd64
+      - name: Verify archive and generate checksum
+        run: |
+          ls -lh dist/*.zip
+          sha256sum dist/*.zip > dist/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: artex-windows-amd64-native-browser
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS
+          retention-days: 14
+
+  windows-native-smoke:
+    needs: windows-amd64
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download exact Windows build from this workflow
+        uses: actions/download-artifact@v4
+        with:
+          name: artex-windows-amd64-native-browser
+          path: incoming
+      - name: Verify portable package and run executable on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archives = @(Get-ChildItem -LiteralPath incoming -File -Filter '*.zip')
+          if ($archives.Count -ne 1) {
+            throw "Expected one Windows release ZIP; got $($archives.Count)"
+          }
+          $checks = Get-Content -LiteralPath 'incoming/SHA256SUMS' -Raw
+          $expected = ($checks -split '\s+')[0]
+          $actual = (Get-FileHash -LiteralPath $archives[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if (-not $expected -or $expected -ne $actual) {
+            throw 'Release ZIP checksum mismatch'
+          }
+          Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath unpacked
+          $binaries = @(Get-ChildItem unpacked -Recurse -File -Filter artex.exe)
+          if ($binaries.Count -ne 1) {
+            throw "Expected one packaged artex.exe; got $($binaries.Count)"
+          }
+          $root = Split-Path -Parent $binaries[0].FullName
+          if (-not (Test-Path -LiteralPath (Join-Path $root 'start.bat'))) {
+            throw 'Portable Windows startup script missing'
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $root 'config.example.json'))) {
+            throw 'Portable Windows config template missing'
+          }
+          $skills = @(Get-ChildItem (Join-Path $root 'skills') -Recurse -File -Filter SKILL.md)
+          if ($skills.Count -lt 31) {
+            throw "Expected at least 31 packaged skills, got $($skills.Count)"
+          }
+          $stdout = Join-Path $env:RUNNER_TEMP 'artex-help-stdout.txt'
+          $stderr = Join-Path $env:RUNNER_TEMP 'artex-help-stderr.txt'
+          $p = Start-Process -FilePath $binaries[0].FullName -ArgumentList '-h' -WorkingDirectory $root -NoNewWindow -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          if ($p.ExitCode -ne 0) {
+            throw "Windows executable help launch failed with exit code $($p.ExitCode)"
+          }
+          $help = (Get-Content -LiteralPath $stderr -Raw) + (Get-Content -LiteralPath $stdout -Raw)
+          if (-not $help.Contains('shared-browser') -or -not $help.Contains('addr')) {
+            throw 'Executable did not print expected ARTEX command-line options'
+          }
+          Write-Host "Windows native executable smoke: PASS ($($skills.Count) skills)"
+          Write-Host "Release ZIP SHA256: $actual"
+
+  # Optional large single-file Windows edition. The build downloads and
+  # embeds Python, its wheels, Chromium and all ARTEX skills at build time.
+  # No Python, pip, Node, Playwright or browser download is needed on user PCs.
+  windows-self-contained:
+    runs-on: windows-latest
+    timeout-minutes: 110
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          architecture: x64
+      - name: Build frontend for self-contained binary
+        shell: pwsh
+        run: |
+          Push-Location web
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
+          npm run build:static
+          if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }
+          Pop-Location
+          New-Item -ItemType Directory -Force -Path server/webui/dist | Out-Null
+          Get-ChildItem web/out -Force | Copy-Item -Destination server/webui/dist -Recurse -Force
+      - name: Bundle official Windows Python, Playwright, Chromium and ARTEX skills
+        shell: pwsh
+        run: ./scripts/build_windows_embedded_runtime.ps1
+      - name: Test archive extraction and build all-in-one ARTEX executable
+        shell: pwsh
+        run: |
+          go test ./bundledruntime ./networkquota ./egress -count=1
+          if ($LASTEXITCODE -ne 0) { throw "runtime and quota tests failed" }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          go build -tags "embedui artex_embedded_runtime" -trimpath -ldflags "-s -w -X main.version=selfcontained-dev" -o dist/artex-selfcontained-windows-amd64.exe ./cmd/artex
+          if ($LASTEXITCODE -ne 0) { throw "self-contained Go executable build failed" }
+      - name: Real Windows smoke with no external Python or Chromium installation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path 'dist/artex-selfcontained-windows-amd64.exe').Path
+          $oldPath = $env:PATH
+          # The executable must locate its embedded runtime, never py.exe on PATH.
+          $env:PATH = "C:\Windows\System32;C:\Windows"
+          try {
+            & $exe -verify-bundled-runtime
+            if ($LASTEXITCODE -ne 0) { throw "embedded Python/Chromium import smoke failed" }
+          } finally {
+            $env:PATH = $oldPath
+          }
+          $size = (Get-Item -LiteralPath $exe).Length
+          if ($size -lt 100000000) { throw "all-in-one EXE is suspiciously small: $size" }
+          Write-Host "All-in-one ARTEX Windows executable PASS ($size bytes)"
+      - name: SHA-256 single-executable manifest
+        shell: pwsh
+        run: |
+          $file = "dist/artex-selfcontained-windows-amd64.exe"
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
+          "$hash  artex-selfcontained-windows-amd64.exe" | Set-Content -Path "dist/SELFCONTAINED-SHA256SUMS.txt" -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: artex-windows-amd64-single-exe-with-python-chromium-skills
+          path: |
+            dist/artex-selfcontained-windows-amd64.exe
+            dist/SELFCONTAINED-SHA256SUMS.txt
+          retention-days: 14
+
+  browser-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Playwright, AES-GCM and Chromium
+        run: |
+          python -m pip install playwright cryptography
+          python -m playwright install --with-deps chromium
+      - name: Exercise local test-account login, SSO popup and session vault
+        run: python -m unittest discover -s skills/authenticated-browser-engine/tests_e2e -p 'test_*.py' -v

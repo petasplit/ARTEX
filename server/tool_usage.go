@@ -41,6 +41,13 @@ func (m *meteredTool) AcceptsRawInput() bool {
 	return ok && r.AcceptsRawInput()
 }
 
+// QuotaManagedBrowserIdentity keeps the server-owned browser identity intact
+// across usage logging, without blessing other MCP or host tools by name.
+func (m *meteredTool) QuotaManagedBrowserIdentity() bool {
+	trusted, ok := m.CoreTool.(interface{ QuotaManagedBrowserIdentity() bool })
+	return ok && trusted.QuotaManagedBrowserIdentity()
+}
+
 func (m *meteredTool) Call(ctx context.Context, input json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
 	if err := m.recorder.InsertToolUsage(&db.ToolUsage{
 		ToolKey:       m.toolKey,

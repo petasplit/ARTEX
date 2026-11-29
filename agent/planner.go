@@ -593,6 +593,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		tsx.SetAssetStore(as, as.Companies())
 	}
 	tsx.SetTaskID(taskID)
+	tsx.SetWorkBase(p.workDir)
 	tsx.SetStatefulGuard(intercept.StatefulGuardFromContext(ctx))
 	tsx.SetCoverageEnabled(coverageOn(as, taskID))
 	tsx.killWork = p.killWork   // enable kill_work tool (nil = unavailable)
@@ -632,6 +633,9 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	situational += tsx.coverageLedgerBlock(tc.Final || budgetRound.WrapUp, env)
 	// The main run directory <workDir>/tasks/<taskID>/main; create it first.
 	taskDir := ensureRunDir(p.workDir, taskID, 0)
+	situational += offlineSpecialistSummaries(p.workDir, taskID, env)
+	situational += offlineBrowserProgressSummaries(p.workDir, taskID, env)
+	situational += offlineNativeBrowserSummary(p.workDir, taskID, env)
 	ctx = intercept.WithReviewContext(ctx, taskDir, intercept.ReviewBackground{})
 	sysBody := plannerSystem(goal, p.workDir, taskDir) + frameLessonsBlock(p.lessonsBlock)
 	constraints := ""
@@ -658,7 +662,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		PermissionMode:  permission.ModeBypass,
 		// Web search (optional). ddgs needs no key; brave-free needs BraveKey; tavily needs TavilyKey.
 		// WebSearchProxy is a dedicated egress proxy (http/https/socks5), unrelated to the traffic-recording MITM proxy; empty = direct.
-		EnableWebSearch:       p.webSearch.Enabled,
+		EnableWebSearch:       p.webSearch.Enabled && strictQuotaAllowsNativeSearch(),
 		WebSearchBackend:      p.webSearch.Backend,
 		BraveSearchAPIKey:     p.webSearch.BraveKey,
 		TavilySearchAPIKey:    p.webSearch.TavilyKey,

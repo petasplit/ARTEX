@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/bundledruntime"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/egress"
 	"github.com/Autumn-27/artex/server"
@@ -117,9 +118,52 @@ func run() int {
 		sharedBrowser            = flag.Bool("shared-browser", envBool("ARTEX_SHARED_BROWSER", false), "opt-in: run a shared browser with live view and operator take-over in the web UI; default false gives each agent run a private headless browser (env ARTEX_SHARED_BROWSER)")
 		sharedBrowserLockTimeout = flag.Duration("shared-browser-lock-timeout", envDuration("ARTEX_SHARED_BROWSER_LOCK_TIMEOUT", server.DefaultSharedBrowserLockTimeout), "how long an idle operator take-over or ask_operator hold keeps the shared browser before automatically expiring (env ARTEX_SHARED_BROWSER_LOCK_TIMEOUT)")
 		// Development escape of the isolation self-test, off by default.
-		devNoIsolation = flag.Bool(server.DevNoIsolationFlag, false, "DEVELOPMENT ONLY: on Linux as root, start even when the agent isolation self-test fails; agent processes and file tools may then read the server's keys, config and database credentials")
+		devNoIsolation        = flag.Bool(server.DevNoIsolationFlag, false, "DEVELOPMENT ONLY: on Linux as root, start even when the agent isolation self-test fails; agent processes and file tools may then read the server's keys, config and database credentials")
+		verifyEmbeddedRuntime = flag.Bool("verify-bundled-runtime", false, "verify and extract embedded Python, Playwright, Chromium and ARTEX skills, then exit")
 	)
 	flag.Parse()
+
+	// Self-contained builds carry an entire local Python and Chromium runtime
+	// inside the executable. Unpack a content-versioned copy before the skill
+	// loader or any network-capable child process starts.
+	if bundledruntime.Present() {
+		paths, err := bundledruntime.Ensure()
+		if err != nil {
+			slog.Error("[runtime] embedded Python/Chromium extraction failed", "err", err)
+			return 1
+		}
+		_ = os.Setenv("ARTEX_BUNDLED_PYTHON", paths.Python)
+		_ = os.Setenv("ARTEX_BUNDLED_NODE", paths.Node)
+		_ = os.Setenv("ARTEX_BUNDLED_MCP_CLI", paths.MCPCLI)
+		_ = os.Setenv("PYTHONDONTWRITEBYTECODE", "1")
+		_ = os.Setenv("PLAYWRIGHT_BROWSERS_PATH", paths.BrowserRoot)
+		// Prefer the embedded Windows Node/MCP launchers over any executable
+		// on the host PATH. This prevents unintended package-manager downloads.
+		_ = os.Setenv("PATH", paths.BinDir+";"+paths.NodeDir+";"+os.Getenv("PATH"))
+		// Both the general skill loader and the specialist-review child use
+		// the exact embedded skill tree. A preexisting environment override
+		// must not silently substitute unbundled or incompatible scripts.
+		_ = os.Setenv("ARTEX_SKILL_DIR", paths.Skills)
+		_ = os.Setenv("ARTEX_SKILLS_DIR", paths.Skills)
+	} else if *verifyEmbeddedRuntime {
+		slog.Error("[runtime] this binary does not contain embedded browser dependencies")
+		return 1
+	}
+	if *verifyEmbeddedRuntime {
+		paths, err := bundledruntime.Ensure()
+		if err != nil || bundledruntime.Verify(paths) != nil {
+			slog.Error("[runtime] embedded interpreter import or Chromium verification failed")
+			return 1
+		}
+		manifest, manifestErr := bundledruntime.ReadManifest(paths)
+		if manifestErr != nil {
+			slog.Error("[runtime] embedded dependency inventory invalid", "err", manifestErr)
+			return 1
+		}
+		fmt.Printf("ARTEX embedded runtime verified: Python %s, Playwright %s, cryptography %s, Node %s, Playwright MCP %s, Chromium, and ARTEX skills\n",
+			manifest.Python, manifest.Playwright, manifest.Cryptography, manifest.Node, manifest.PlaywrightMCP)
+		return 0
+	}
 
 	// hand the build version and source revision to the server package so
 	// GET /api/health can report them to the frontend top bar.

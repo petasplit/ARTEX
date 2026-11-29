@@ -799,6 +799,11 @@ func (m *Manager) syncBrowserMCPProxy() {
 	cert := m.ProxyCACert() // "" when capture off
 
 	args := stripProxyArgs(decodeStrSlice(srv.Args))
+	command, resolvedArgs, useBundled := resolveBundledBrowserMCP(srv.Command, args)
+	if useBundled {
+		srv.Command = command
+		args = resolvedArgs
+	}
 	env := decodeStrMap(srv.Env)
 	delete(env, "NODE_EXTRA_CA_CERTS")
 	if proxy != "" {

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -104,6 +105,18 @@ func chatSystem(agentKey, dataDir, workDir string) string {
 	if isOrchestrationChatAgent(agentKey) {
 		return body
 	}
+	if agentKey == "pentest" {
+		body += `
+Pentest execution mode:
+- Start the requested authorized work immediately. Do not open with a plan, capability explanation, or play-by-play. Emit one short status only when a real stage completes or a blocker needs operator input.
+- Work through the stages in order: validate scope and inputs, map the surface, establish each authorized test-account role, visit protected routes, test prioritized hypotheses, independently verify candidates, and report measured results. Persist stage completion and blockers in the assessment artifacts.
+- Before each stage, inspect the available tools and skills. Use the relevant tools, keep a short internal hypothesis/expected-signal/observation/next-action record, and do not claim that a tool was used unless it was called. Do not end while required stages or reachable protected routes remain incomplete.
+- For account setup, use only the explicitly approved signup URL, supplied test identity, selectors, and allowed origins. Complete each normal form step, wait for the configured OTP source when required, submit the code, and confirm the declared authenticated marker. If the code or a necessary operator decision is unavailable, ask one precise question and pause that role. Never abandon authentication silently and present unauthenticated coverage as complete.
+- When a tool or route fails, preserve the blocker and try a different relevant tool or approach if scope and budget allow; do not repeat an unchanged failed action. Resume incomplete work from recorded checkpoints when the session continues.
+- Stop at the configured execution budget. Before ending, reconcile discovered versus visited protected routes, review candidate evidence independently, and distinguish verified, attempted, blocked, and unvisited work. A finished turn or tool-call ledger is never evidence of coverage.
+- Report only meaningful progress to the operator. Keep reasoning, route-by-route narration, and speculative payload commentary out of chat. Finish with a concise measured summary; record technical detail in the evidence artifacts and final report.
+`
+	}
 	return body + chatWorkDirSpec(workDir) + noiseProfileBlock()
 }
 
@@ -195,6 +208,16 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	ctx = WithRunInfo(ctx, RunInfo{SessionID: sessionID})
 	tools, def, cleanup := assembleChatTools(ctx, agentKey, c.workDir, c.proxyAddr, c.proxyCACert)
 	defer cleanup()
+	var assessment *assessmentController
+	if agentKey == "pentest" {
+		var err error
+		assessment, err = openAssessmentController(sessionWorkDir)
+		if err != nil {
+			return "", fmt.Errorf("load assessment checkpoint: %w", err)
+		}
+		assessment.indexTools(tools)
+		tools = append(tools, assessment.tool())
+	}
 
 	var bashEnv []string
 	if !isOrchestrationChatAgent(agentKey) {
@@ -202,6 +225,9 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	}
 
 	system, boundary := deferredSystem(chatSystem(agentKey, c.workDir, sessionWorkDir), def)
+	if assessment != nil {
+		system = append(system, "Autonomous assessment controller: call assessment_control snapshot first, tools with a capability query when choosing a tool, and evidence to find observed tool-result references. Record approved scope and each discovered role/method/surface/risk combination. Import the fresh browser report with import_browser to reconcile authenticated roles and routes; call review to execute the available offline specialist suite. Record each test hypothesis's expected signal, observation and next action. Cite distinct observed tool results for finding evidence, negative control and independent recheck; then use the normal traffic-backed finding tool for actual reporting. Advance stages and call finish. Record blockers and continue other in-scope work; partial is an explicit outcome. This checkpoint is planning provenance, not proof by itself.")
+	}
 	opts := agentcore.Options{
 		Provider:        c.prov,
 		SystemPrompt:    system,
@@ -212,7 +238,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 		PermissionMode:  permission.ModeBypass,
 		// Web search (optional). ddgs needs no key; brave-free needs BraveKey; tavily needs TavilyKey.
 		// WebSearchProxy is a dedicated egress proxy (http/https/socks5), unrelated to the traffic-recording MITM proxy; empty = direct.
-		EnableWebSearch:       ws.Enabled,
+		EnableWebSearch:       ws.Enabled && strictQuotaAllowsNativeSearch(),
 		WebSearchBackend:      ws.Backend,
 		BraveSearchAPIKey:     ws.BraveKey,
 		TavilySearchAPIKey:    ws.TavilyKey,
@@ -269,11 +295,55 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	// re-unlock skill-gated MCPs from prior Skill() calls in the reloaded history so
 	// revealed tools stay callable across the fresh session.
 	seedUnlockFromHistory(s.Messages(), def.UnlockSkill)
+	var runRecorder *pentestRunRecorder
+	if agentKey == "pentest" {
+		var ledgerErr error
+		runRecorder, ledgerErr = openPentestRunRecorder(filepath.Join(sessionWorkDir, "autonomous-run.json"), sessionID, agentKey)
+		if ledgerErr != nil {
+			return "", fmt.Errorf("initialize autonomous run checkpoint: %w", ledgerErr)
+		}
+	}
 	text, _, err := captureRunSession(ctx, s, message, func(r db.Activity) {
+		if assessment != nil {
+			if stateErr := assessment.observe(r); stateErr != nil {
+				slog.Warn("could not record assessment tool provenance", "session", sessionID, "error", stateErr)
+			}
+		}
+		if runRecorder != nil {
+			if ledgerErr := runRecorder.observe(r); ledgerErr != nil {
+				slog.Warn("could not update autonomous run checkpoint", "session", sessionID, "error", ledgerErr)
+				runRecorder = nil
+			}
+		}
+		// Pentest chat shows actual tool progress. Its final answer is returned
+		// after the controller has checked whether the assessment was finished.
+		if agentKey == "pentest" && (r.Kind == "thinking" || r.Kind == "text") {
+			return
+		}
+		if assessment != nil && r.Kind == "result" && !assessment.ready() && !r.IsError {
+			assessment.mu.Lock()
+			r.Summary = "Assessment paused at " + assessment.data.Stage
+			r.Detail = r.Summary
+			assessment.mu.Unlock()
+		}
 		if emit != nil {
 			r.Worker = agentKey
 			emit(r)
 		}
 	})
+	if runRecorder != nil {
+		if ledgerErr := runRecorder.finish(err); ledgerErr != nil {
+			slog.Warn("could not finish autonomous run checkpoint", "session", sessionID, "error", ledgerErr)
+		}
+	}
+	if assessment != nil && !assessment.ready() && err == nil {
+		assessment.mu.Lock()
+		stage, gaps := assessment.data.Stage, assessment.gaps()
+		assessment.mu.Unlock()
+		if len(gaps) > 5 {
+			gaps = gaps[:5]
+		}
+		text = fmt.Sprintf("Assessment paused at %s. Saved gaps: %s", stage, strings.Join(gaps, "; "))
+	}
 	return text, err
 }

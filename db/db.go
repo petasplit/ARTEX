@@ -322,8 +322,8 @@ ON CONFLICT (agent_id, var_name) DO UPDATE
 		}
 		_ = d.SetSetting("interactive_shell_default_v1", "true")
 	}
-	// Seed the built-in browser (Playwright) MCP once — DISABLED by default (the
-	// user enables it when needed), no proxy by default. The traffic-capture
+	// Seed the built-in browser (Playwright) MCP with the solo pentest agent.
+	// The traffic-capture
 	// toggle injects/strips
 	// the recording proxy + CA at runtime (server.Manager.syncBrowserMCPProxy).
 	// Insert only if absent so we never clobber user edits (args/env/enabled/
@@ -335,13 +335,37 @@ ON CONFLICT (agent_id, var_name) DO UPDATE
 	// which the image does not have; it ships Playwright's Chromium.
 	if _, err := d.Exec(`
 INSERT INTO mcp_servers(name, transport, command, args, env, enabled)
-VALUES ('browser', 'stdio', $1, $2, '{}', false)
+VALUES ('browser', 'stdio', $1, $2, '{}', true)
 ON CONFLICT (name) DO NOTHING`,
 		browserMCPCommand, browserMCPSeedArgs); err != nil {
 		return fmt.Errorf("seed browser mcp: %w", err)
 	}
 	if err := d.migrateStockBrowserMCP(); err != nil {
 		return fmt.Errorf("migrate browser mcp: %w", err)
+	}
+	// Upgrade the earlier disabled browser default once. Subsequent user toggles
+	// remain effective because the setting records that this migration ran.
+	if value, _, _ := d.GetSetting("pentest_browser_default_v1"); value != "done" {
+		if _, err := d.Exec(`UPDATE mcp_servers SET enabled=true WHERE name='browser'`); err != nil {
+			return fmt.Errorf("enable pentest browser: %w", err)
+		}
+		if _, err := d.Exec(`INSERT INTO agent_visibility(agent_id,resource_kind,resource_id,enabled)
+SELECT a.id,'mcp',m.id,true FROM agents a CROSS JOIN mcp_servers m
+WHERE a.key='pentest' AND m.name='browser'
+ON CONFLICT (agent_id,resource_kind,resource_id,mcp_tool_name) DO NOTHING`); err != nil {
+			return fmt.Errorf("bind pentest browser: %w", err)
+		}
+		if err := d.SetSetting("pentest_browser_default_v1", "done"); err != nil {
+			return fmt.Errorf("record pentest browser default: %w", err)
+		}
+	}
+	// Make each configured, enabled MCP server available to the pentest agent.
+	// An explicit per-agent disable is retained by the conflict rule.
+	if _, err := d.Exec(`INSERT INTO agent_visibility(agent_id,resource_kind,resource_id,enabled)
+SELECT a.id,'mcp',m.id,true FROM agents a CROSS JOIN mcp_servers m
+WHERE a.key='pentest' AND m.enabled
+ON CONFLICT (agent_id,resource_kind,resource_id,mcp_tool_name) DO NOTHING`); err != nil {
+		return fmt.Errorf("seed pentest MCP visibility: %w", err)
 	}
 	// NOTE: the placeholder ScopeSentry data-source MCP (empty URL + empty X-API-Key,
 	// disabled) is seeded directly in schema.sql §F so a raw `psql < schema.sql` init
@@ -402,12 +426,44 @@ ON CONFLICT DO NOTHING`, r.kind, r.pattern, r.note); err != nil {
 // builtinSkillVisibility maps a shipped skill's directory name → the built-in
 // agent keys that should see it by default. The skill FILES themselves live on the
 // filesystem (SkillDir, loaded by norma at runtime); DB only carries this visibility
-// binding. Skills omitted here (e.g. playwright-cli, scopesentry) ship invisible by
-// default — the user turns them on per-agent when needed. scopesentry additionally
-// declares `mcps: ScopeSentry`, which only takes effect once it's made visible and
-// that MCP is enabled/configured.
+// binding. The pentest agent sees every shipped skill by default. Its MCPs
+// still require the corresponding server to be enabled and configured.
 var builtinSkillVisibility = map[string][]string{
-	"api-recon": {"pentest", "worker"},
+	"adaptive-payload-engine":            {"pentest"},
+	"api-method-coverage":                {"pentest"},
+	"api-recon":                          {"pentest", "worker"},
+	"api-security":                       {"pentest"},
+	"authenticated-browser-engine":       {"pentest"},
+	"authenticated-route-reconciliation": {"pentest"},
+	"bbot-recon":                         {"pentest"},
+	"browser-assessment-export":          {"pentest"},
+	"client-route-provenance":            {"pentest"},
+	"codeaudit":                          {"pentest"},
+	"control-group-design":               {"pentest"},
+	"controlled-parser-mutations":        {"pentest"},
+	"coordinated-assessment-workflow":    {"pentest"},
+	"cross-tool-request-quota":           {"pentest"},
+	"edr-bypass-re":                      {"pentest"},
+	"evidence-sha-audit":                 {"pentest"},
+	"finding-reproduction-check":         {"pentest"},
+	"local-tool-harness":                 {"pentest"},
+	"multistage-parser-model":            {"pentest"},
+	"object-owner-matrix":                {"pentest"},
+	"patch-diff":                         {"pentest"},
+	"payload-feedback-learning":          {"pentest"},
+	"php2shell":                          {"pentest"},
+	"playwright-cli":                     {"pentest"},
+	"provider-auth-regression":           {"pentest"},
+	"quota-audit":                        {"pentest"},
+	"rea":                                {"pentest"},
+	"report-explanation":                 {"pentest"},
+	"role-boundary-review":               {"pentest"},
+	"scopesentry":                        {"pentest"},
+	"session-restore-check":              {"pentest"},
+	"specialist-review-suite":            {"pentest"},
+	"stable-response-comparison":         {"pentest"},
+	"stateful-login-debugging":           {"pentest"},
+	"third-party-code-review":            {"pentest"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default

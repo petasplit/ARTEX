@@ -8,6 +8,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/networkquota"
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/google/uuid"
 )
@@ -26,7 +27,30 @@ func isSharedBrowserMCP(m *db.MCPServer) bool {
 		return false
 	}
 	line := m.Command + " " + strings.Join(jsonStrSlice(m.Args), " ")
-	return strings.Contains(line, "playwright-mcp") || strings.Contains(line, "@playwright/mcp")
+	return strings.Contains(line, "playwright-mcp") || strings.Contains(line, "@playwright/mcp") || isBundledPlaywrightMCPClient(m.Command, jsonStrSlice(m.Args))
+}
+
+// isPlaywrightMCPClient recognizes browser-driving MCP processes even when
+// an operator assigned an alias instead of ARTEX's seeded "browser" name.
+// Native shared-browser accounting only wraps the seeded browser; when its
+// strict call limit is enabled, alternate private Playwright MCPs must not
+// silently escape the budget.
+func isPlaywrightMCPClient(m *db.MCPServer) bool {
+	if m == nil || m.Transport != "stdio" {
+		return false
+	}
+	line := strings.ToLower(m.Command + " " + strings.Join(jsonStrSlice(m.Args), " "))
+	return strings.Contains(line, "playwright-mcp") || strings.Contains(line, "@playwright/mcp") || isBundledPlaywrightMCPClient(m.Command, jsonStrSlice(m.Args))
+}
+
+func denyUnaccountedPlaywrightMCP(m *db.MCPServer, tracker *nativeBrowserTracker, shared bool) bool {
+	_, _, quotaEnabled, quotaErr := networkquota.Config()
+	// Native MCP can issue many hidden HTTP requests per tool call, so it
+	// cannot claim admission under the shared HTTP-request budget.
+	if quotaErr != nil || quotaEnabled {
+		return isPlaywrightMCPClient(m)
+	}
+	return !shared && tracker.RequiresSharedBrowser() && isPlaywrightMCPClient(m)
 }
 
 // browserMCPProxy reads the proxy that syncBrowserMCPProxy put on the row, and
@@ -129,14 +153,32 @@ func sanitizeProfileScope(in string) string {
 // operator control, the one-run-at-a-time lease, and the CAPTCHA handoff.
 type sharedBrowserTool struct {
 	actool.CoreTool
-	b      *sharedBrowser
-	holder string
-	label  string
+	b        *sharedBrowser
+	holder   string
+	label    string
+	taskID   int64
+	intentID int64
+	tracker  *nativeBrowserTracker
 }
 
 func (t *sharedBrowserTool) Call(ctx context.Context, in json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
+	_, _, quotaEnabled, quotaErr := networkquota.Config()
+	if quotaErr != nil || quotaEnabled {
+		return actool.Errorf("Native Playwright MCP lacks per-HTTP accounting under shared quota. Use an operator-approved managed browser plan instead."), nil
+	}
 	if refusal := t.b.AgentGate(ctx, t.holder, t.label, t.Name()); refusal != "" {
+		if t.tracker != nil {
+			t.tracker.recordGateBlock(t.taskID, t.intentID)
+		}
 		return actool.Errorf(refusal), nil
+	}
+	if t.tracker != nil {
+		allowed, err := t.tracker.reserve(t.taskID, t.intentID, t.Name())
+		if err != nil || !allowed {
+			// Do not claim to have enforced a configured call cap if the
+			// accounting file was missing, corrupt or unwritable.
+			return actool.Errorf(nativeBrowserQuotaRefusal()), nil
+		}
 	}
 	return t.CoreTool.Call(ctx, in, tc)
 }

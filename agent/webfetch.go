@@ -3,12 +3,25 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/url"
+	"os"
+	"strconv"
+	"strings"
 
 	"github.com/Autumn-27/artex/egress"
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/networkquota"
 	actool "github.com/Autumn-27/norma/tool"
 )
+
+// strictQuotaAllowsNativeSearch is false while the operator requires
+// complete metering. Norma's SDK WebSearch tool is constructed *after*
+// ARTEX's ToolResolve hook and is not covered by its tool-call filter or
+// shared SQLite HTTP-request ledger.
+func strictQuotaAllowsNativeSearch() bool {
+	return strings.TrimSpace(os.Getenv("ARTEX_NETWORK_QUOTA_STRICT")) != "1"
+}
 
 // withWebFetch returns tools plus the WebFetch tool of an agent session. Every
 // agent kind builds WebFetch here, one tool per run, so that its configuration
@@ -25,9 +38,30 @@ import (
 func withWebFetch(ctx context.Context, tools []actool.CoreTool, proxy, caCert string) []actool.CoreTool {
 	scope, scoped := intercept.TargetScopeFromContext(ctx)
 	gated := scoped && scope.Enabled != nil && scope.Enabled()
-	webFetch := actool.NewWebFetch(actool.WebFetchConfig{Proxy: proxy, CACert: caCert, CheckRedirect: intercept.RedirectCheck("WebFetch"),
-		DialContext: intercept.PinnedDialer("WebFetch", scoped), DisableDirectRetry: gated})
+	_, _, quotaEnabled, quotaErr := networkquota.Config()
+	// Norma can retry a failed proxy request outside the recording proxy.
+	// That retry is not individually metered by the WebFetch tool wrapper.
+	// Disable the fallback while shared request quotas are configured.
+	noDirectRetry := gated || quotaEnabled || quotaErr != nil
+	webFetch := actool.NewWebFetch(actool.WebFetchConfig{Proxy: proxy, CACert: caCert, CheckRedirect: webFetchRedirectQuota,
+		DialContext: intercept.PinnedDialer("WebFetch", scoped), DisableDirectRetry: noDirectRetry})
 	return append(tools[:len(tools):len(tools)], governedFetch{webFetch})
+}
+
+// Norma's WebFetch HTTP client performs redirects inside its single tool call.
+// The wrapper in governedFetch charges the initial request; charge EACH
+// subsequently approved redirect hop here. Never charge a blocked hop or
+// mistake a tool invocation for an accurate per-request count.
+func webFetchRedirectQuota(req *http.Request, via []*http.Request) error {
+	if err := intercept.RedirectCheck("WebFetch")(req, via); err != nil {
+		return err
+	}
+	if len(via) == 0 {
+		return nil
+	}
+	scope, _ := intercept.TargetScopeFromContext(req.Context())
+	id, _ := strconv.ParseInt(scope.TaskID, 10, 64)
+	return networkquota.Reserve(req.Context(), id)
 }
 
 // egressGovernor resolves the governor of a WebFetch call, once per call so a
@@ -43,6 +77,25 @@ var egressGovernor = egress.Current
 // 429/503 is not retried.
 type governedFetch struct {
 	actool.CoreTool
+}
+
+// IsQuotaGovernedWebFetch identifies the ARTEX-owned WebFetch wrapper. A
+// third-party MCP/custom tool named "WebFetch" is not a trusted transport and
+// must not be admitted under strict task-level quota mode by name alone.
+func IsQuotaGovernedWebFetch(tool actool.CoreTool) bool {
+	for depth := 0; depth < 4 && tool != nil; depth++ {
+		switch wrapped := tool.(type) {
+		case governedFetch:
+			return true
+		case *overriddenTool:
+			// ARTEX's DB schema/description decorator wraps the original
+			// transport without changing its network behavior.
+			tool = wrapped.CoreTool
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 func (f governedFetch) Call(ctx context.Context, input json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {

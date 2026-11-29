@@ -462,6 +462,40 @@ export const api = {
       gaps?: { kind: string; surface?: string; risk_area: string }[];
       completeness?: { complete: boolean; state: string; caveat: string };
     }>(`/tasks/${id}/coverage`),
+  // Optional authenticated Playwright evidence: status/counts only; never exposes raw traffic or session cookies.
+  taskBrowserCoverage: (id: string) =>
+    get<{
+      task_id: string;
+      available: boolean;
+      total_requests: number;
+      outstanding_gaps: number;
+      complete_intents: number;
+      native_browser?: {
+        schema: number;
+        runner: string;
+        calls: number;
+        denied: number;
+        limit: number;
+        intent_id: number;
+        last_action: "read" | "navigate" | "interact" | "none";
+        last_state: "allowed" | "gate_blocked" | "quota_blocked";
+        updated_at_unix: number;
+      };
+      intents: {
+        intent_id: number;
+        state: "unknown" | "running" | "finished" | "interrupted";
+        stage: string;
+        requests: number;
+        routes_discovered: number;
+        routes_visited: number;
+        api_endpoints_observed: number; // passive authenticated XHR/fetch inventory, not tested authorization
+        expected_roles: number;
+        authenticated_roles: number;
+        outstanding_gaps: number;
+        coverage_complete: boolean;
+        fresh: boolean;
+      }[];
+    }>(`/tasks/${encodeURIComponent(id)}/browser-coverage`),
   // Asset coverage graph: every in-scope asset + root-domain/company nodes used for connection, with tested/in_scope.
   taskCoverageGraph: (id: string) => get<CoverageGraphData>(`/tasks/${id}/coverage-graph`),
   // Global llm_usage aggregate (the dashboard's new token view): totals per profile + daily buckets.

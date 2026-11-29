@@ -544,3 +544,28 @@ func TestPrepareSharedBrowserProfileDirRefusesSymlink(t *testing.T) {
 		t.Fatalf("sensitive target was modified through child symlink: data=%q err=%v", data, err)
 	}
 }
+
+func TestManagedBrowserScopedProxyForcesLoopbackAndDisablesDirectUDP(t *testing.T) {
+	args := sharedBrowserArgs("C:/artex/profiles/task-42", "http://127.0.0.1:9191", "", "windows")
+	set := make(map[string]bool)
+	for _, arg := range args {
+		set[arg] = true
+	}
+	for _, required := range []string{
+		"--proxy-server=http://127.0.0.1:9191",
+		"--proxy-bypass-list=<-loopback>",
+		"--disable-quic",
+		"--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+	} {
+		if !set[required] {
+			t.Fatalf("managed Chrome could bypass task proxy: missing %q", required)
+		}
+	}
+	withoutProxy := sharedBrowserArgs("C:/artex/profiles/task-42", "", "", "windows")
+	for _, arg := range withoutProxy {
+		if strings.HasPrefix(arg, "--proxy-server=") ||
+			strings.HasPrefix(arg, "--proxy-bypass-list=") {
+			t.Fatalf("unconfigured Chromium unexpectedly uses pinned proxy: %q", arg)
+		}
+	}
+}
