@@ -445,6 +445,13 @@ func (g *Governor) Transport(namespace string, base http.RoundTripper) http.Roun
 		base = http.DefaultTransport
 	}
 	if g.off() {
+		// Preserve the existing strict passthrough contract when shared quota
+		// accounting is disabled. An explicit quota (or malformed setting)
+		// still requires the admission wrapper even with noise pacing off.
+		_, _, enabled, err := networkquota.Config()
+		if !enabled && err == nil {
+			return base
+		}
 		return quotaTransport{base}
 	}
 	return &transport{g, namespace, base}
