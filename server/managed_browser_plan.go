@@ -189,8 +189,14 @@ func boundedManagedFile(path string, max int64) bool {
 		st.Size() > 2 && st.Size() <= max && st.Mode()&os.ModeSymlink == 0
 }
 
+// quotaTrustedManagedBrowserTool is constructed only by ARTEX itself and
+// carries a compiled transport identity through schema and usage decorators.
+type quotaTrustedManagedBrowserTool struct{ actool.CoreTool }
+
+func (quotaTrustedManagedBrowserTool) QuotaManagedBrowserIdentity() bool { return true }
+
 func (s *Server) toolRunManagedBrowserPlan() actool.CoreTool {
-	return wrTool("run_managed_browser_plan",
+	tool := wrTool("run_managed_browser_plan",
 		"Validate, check native target pins, or run the fixed task/intent browser-plan.json through the ARTEX server-owned shared Chromium. "+
 			"Requires ARTEX_MANAGED_BROWSER_TASK_IDS, ARTEX_MANAGED_BROWSER_ORIGINS_T<id>, and ARTEX_MANAGED_BROWSER_PLAN_SHA256_T<id> in the server environment. "+
 			"Use only declared test accounts and in-scope origins. This runner refuses tasks whose separate target approval gate is enabled; "+
@@ -390,6 +396,7 @@ func (s *Server) toolRunManagedBrowserPlan() actool.CoreTool {
 			}
 			return actool.Text("Browser run finished, but no validated assessment output was found"), nil
 		})
+	return quotaTrustedManagedBrowserTool{CoreTool: tool}
 }
 
 func (s *Server) seedManagedBrowserPlanTool() {
