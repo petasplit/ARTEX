@@ -28,7 +28,7 @@ func strictQuotaEnabled() bool {
 func strictQuotaSafeTool(name string) bool {
 	switch name {
 	case "WebFetch", "run_managed_browser_plan",
-		"Read", "LS", "Glob", "Grep", "Search", "TodoRead", "TodoWrite",
+		"Read", "LS", "Glob", "Grep", "TodoRead", "TodoWrite",
 		"Skill", "ask_operator", "AskOperator":
 		return true
 	}
