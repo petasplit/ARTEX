@@ -31,6 +31,7 @@ func TestEmbeddedRuntimeZipSafeExtraction(t *testing.T) {
 	root := t.TempDir()
 	valid := archive(t, map[string]string{
 		"python/python.exe":                                    "python",
+		"python/python314._pth":                                "python314.zip",
 		"node/node.exe":                                        "node",
 		"bin/playwright-mcp.cmd":                               "launcher",
 		"mcp/node_modules/@playwright/mcp/cli.js":              "cli",
@@ -43,6 +44,16 @@ func TestEmbeddedRuntimeZipSafeExtraction(t *testing.T) {
 	}
 	if err := verifyRuntimeFiles(runtimePaths(root)); err != nil {
 		t.Fatal(err)
+	}
+	if err := verifyCriticalBytes(valid, root); err != nil {
+		t.Fatal("embedded cache integrity verification failed:", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "python", "python314._pth"),
+		[]byte("import site\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyCriticalBytes(valid, root); err == nil {
+		t.Fatal("modified Python import path passed embedded archive verification")
 	}
 	if st, err := os.Lstat(filepath.Join(root, "python", "python.exe")); err != nil || !st.Mode().IsRegular() {
 		t.Fatal("runtime was not extracted")
