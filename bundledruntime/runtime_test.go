@@ -30,13 +30,13 @@ func archive(t *testing.T, entries map[string]string) []byte {
 func TestEmbeddedRuntimeZipSafeExtraction(t *testing.T) {
 	root := t.TempDir()
 	valid := archive(t, map[string]string{
-		"python/python.exe": "python",
-		"node/node.exe": "node",
-		"bin/playwright-mcp.cmd": "launcher",
-		"mcp/node_modules/@playwright/mcp/cli.js": "cli",
+		"python/python.exe":                                    "python",
+		"node/node.exe":                                        "node",
+		"bin/playwright-mcp.cmd":                               "launcher",
+		"mcp/node_modules/@playwright/mcp/cli.js":              "cli",
 		"skills/authenticated-browser-engine/scripts/crawl.py": "browser",
-		"skills/specialist-review-suite/scripts/pipeline.py": "review",
-		"browsers/chromium-42/chrome-win64/chrome.exe": "chrome",
+		"skills/specialist-review-suite/scripts/pipeline.py":   "review",
+		"browsers/chromium-42/chrome-win64/chrome.exe":         "chrome",
 	})
 	if err := extract(valid, root); err != nil {
 		t.Fatal(err)
