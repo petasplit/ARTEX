@@ -95,20 +95,35 @@ func TestAssessmentControllerImportsBrowserAndChecksFindingProvenance(t *testing
 	if len(c.data.Specialists) < 1 || !c.evidence("specialist:specialist-review.json") {
 		t.Fatal("offline specialists did not produce a review")
 	}
-	call(`{"action":"hypothesis","key":"h1","status":"verified","expected":"cross-role access","observation":"different owner","next_action":"recheck","evidence":"tool:a"}`, true)
+	call(`{"action":"hypothesis","key":"h1","status":"verified","expected":"cross-role access","marker":"CANARY-42","observation":"different owner","next_action":"recheck","evidence":"tool:a"}`, true)
 	call(`{"action":"finding","key":"h1","evidence":"tool:a","control":"tool:b","recheck":"tool:c"}`, true)
-	for _, id := range []string{"a", "b", "c"} {
-		if err := c.observe(db.Activity{Kind: "tool_result", Tool: "WebFetch", ToolUseID: id}); err != nil {
+	call(`{"action":"hypothesis","key":"h1","status":"testing","expected":"cross-role access","marker":"CANARY-42","next_action":"send scoped test, control and recheck"}`, false)
+	for _, result := range []struct{ id, output string }{{"a", "returned CANARY-42"}, {"b", "ordinary baseline"}, {"c", "recheck returned CANARY-42"}} {
+		input := "test request " + result.id
+		if result.id == "c" {
+			input = "test request a" // independent replay may repeat the evidence request
+		}
+		if err := c.observe(db.Activity{Kind: "tool_use", Tool: "WebFetch", ToolUseID: result.id, Detail: input}); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.observe(db.Activity{Kind: "tool_result", Tool: "WebFetch", ToolUseID: result.id, Detail: result.output}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	call(`{"action":"hypothesis","key":"h1","status":"verified","expected":"cross-role access","observation":"different owner","next_action":"recheck","evidence":"tool:a"}`, false)
+	call(`{"action":"hypothesis","key":"h1","status":"verified","expected":"cross-role access","marker":"CANARY-42","observation":"different owner","next_action":"recheck","evidence":"tool:a"}`, false)
 	call(`{"action":"finding","key":"h1","evidence":"tool:a","control":"tool:b","recheck":"tool:c"}`, false)
 	if len(c.data.Findings) != 1 {
 		t.Fatal("finding not stored")
 	}
+	stateBytes := string(mustRead(t, filepath.Join(dir, "assessment-state.json")))
+	if strings.Contains(stateBytes, "returned CANARY-42") || strings.Contains(stateBytes, "ordinary baseline") {
+		t.Fatal("assessment checkpoint persisted raw tool output")
+	}
 	if err := os.WriteFile(filepath.Join(dir, "assessment-input.json"), append(b, '\n'), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	if c.evidence("specialist:specialist-review.json") {
+		t.Fatal("live specialist check accepted changed browser input")
 	}
 	reloaded, err := openAssessmentController(dir)
 	if err != nil {
@@ -117,4 +132,13 @@ func TestAssessmentControllerImportsBrowserAndChecksFindingProvenance(t *testing
 	if reloaded.data.Coverage["member|BROWSER|https://example.test/profile|navigation"].Status != "blocked" || reloaded.data.BrowserImport != "" || reloaded.data.Outcome != "running" {
 		t.Fatal("changed browser report kept stale coverage credit")
 	}
+}
+
+func mustRead(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }

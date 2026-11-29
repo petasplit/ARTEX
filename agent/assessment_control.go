@@ -43,6 +43,8 @@ func (c *assessmentController) indexTools(tools []actool.CoreTool) {
 }
 
 type assessmentState struct {
+	SignalVersion    int                          `json:"signal_version,omitempty"`
+	PendingSignals   map[string]map[string]uint64 `json:"pending_signals,omitempty"`
 	Schema           int                          `json:"schema"`
 	Stage            string                       `json:"stage"`
 	Outcome          string                       `json:"outcome"`
@@ -54,11 +56,15 @@ type assessmentState struct {
 	Findings         map[string]assessmentFinding `json:"findings"`
 	Observed         map[string]string            `json:"observed_tool_results,omitempty"`
 	ObservedOrder    []string                     `json:"observed_order,omitempty"`
+	ObservedDigest   map[string]string            `json:"observed_result_fingerprints,omitempty"`
+	InputDigest      map[string]string            `json:"observed_input_fingerprints,omitempty"`
+	HypothesisSignal map[string]map[string]bool   `json:"hypothesis_signals,omitempty"`
 	BrowserImport    string                       `json:"browser_import,omitempty"`
 	SpecialistImport string                       `json:"specialist_import,omitempty"`
 }
 
 type assessmentItem struct {
+	Revision    uint64 `json:"revision,omitempty"`
 	Status      string `json:"status"`
 	Role        string `json:"role,omitempty"`
 	Method      string `json:"method,omitempty"`
@@ -67,6 +73,7 @@ type assessmentItem struct {
 	Description string `json:"description,omitempty"`
 	Evidence    string `json:"evidence,omitempty"`
 	Expected    string `json:"expected,omitempty"`
+	Marker      string `json:"marker,omitempty"`
 	Observation string `json:"observation,omitempty"`
 	NextAction  string `json:"next_action,omitempty"`
 	Blocker     string `json:"blocker,omitempty"`
@@ -79,11 +86,20 @@ type assessmentFinding struct {
 	Recheck    string `json:"recheck"`
 }
 
+type assessmentResumeItem struct {
+	Priority   int    `json:"priority"`
+	Category   string `json:"category"`
+	Key        string `json:"key"`
+	Status     string `json:"status"`
+	NextAction string `json:"next_action"`
+	Blocker    string `json:"blocker,omitempty"`
+}
+
 var assessmentStages = []string{"scope", "map", "auth", "test", "verify", "report"}
 
 func openAssessmentController(dir string) (*assessmentController, error) {
 	c := &assessmentController{path: filepath.Join(dir, "assessment-state.json")}
-	c.data = assessmentState{Schema: 1, Stage: "scope", Outcome: "running", Coverage: map[string]assessmentItem{}, Hypotheses: map[string]assessmentItem{}, Specialists: map[string]assessmentItem{}, Findings: map[string]assessmentFinding{}, Observed: map[string]string{}}
+	c.data = assessmentState{Schema: 1, SignalVersion: assessmentSignalVersion, PendingSignals: map[string]map[string]uint64{}, Stage: "scope", Outcome: "running", Coverage: map[string]assessmentItem{}, Hypotheses: map[string]assessmentItem{}, Specialists: map[string]assessmentItem{}, Findings: map[string]assessmentFinding{}, Observed: map[string]string{}, ObservedDigest: map[string]string{}, InputDigest: map[string]string{}, HypothesisSignal: map[string]map[string]bool{}}
 	if info, err := os.Lstat(c.path); err == nil {
 		if !info.Mode().IsRegular() || info.Size() > maxAssessmentBytes {
 			return nil, fmt.Errorf("unsafe assessment state")
@@ -99,6 +115,30 @@ func openAssessmentController(dir string) (*assessmentController, error) {
 		c.data = prior
 		if c.data.Observed == nil {
 			c.data.Observed = map[string]string{}
+		}
+		if c.data.ObservedDigest == nil {
+			c.data.ObservedDigest = map[string]string{}
+		}
+		if c.data.InputDigest == nil {
+			c.data.InputDigest = map[string]string{}
+		}
+		if c.data.HypothesisSignal == nil {
+			c.data.HypothesisSignal = map[string]map[string]bool{}
+		}
+		if c.data.PendingSignals == nil {
+			c.data.PendingSignals = map[string]map[string]uint64{}
+		}
+		if c.data.SignalVersion != assessmentSignalVersion {
+			// Older signals cannot establish call ordering or complete output.
+			c.data.SignalVersion = assessmentSignalVersion
+			c.data.HypothesisSignal = map[string]map[string]bool{}
+			c.data.PendingSignals = map[string]map[string]uint64{}
+		}
+		for key, finding := range c.data.Findings {
+			if c.findingError(key, finding) != nil {
+				delete(c.data.Findings, key)
+				c.data.Outcome = "running"
+			}
 		}
 		if c.data.BrowserImport != "" && !c.evidence("browser:assessment-input.json") {
 			for key, item := range c.data.Coverage {
@@ -135,21 +175,76 @@ func openAssessmentController(dir string) (*assessmentController, error) {
 	return c, nil
 }
 
-// observe records successful tool results, not their arguments or response data.
-// An observed call is only provenance; the verifier must still inspect its output.
-func (c *assessmentController) observe(a db.Activity) error {
-	if a.Kind != "tool_result" || a.IsError || a.ToolUseID == "" || a.Tool == "assessment_control" {
+// observe records tool input/result fingerprints and compares successful output
+// against predeclared markers. Raw arguments and tool output are never persisted.
+func (c *assessmentController) observe(a db.Activity) (err error) {
+	if (a.Kind != "tool_result" && a.Kind != "tool_use") || a.ToolUseID == "" || a.Tool == "assessment_control" {
 		return nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if len(c.data.Observed) >= 1000 {
-		return nil
+	if a.Kind == "tool_use" {
+		if _, exists := c.data.InputDigest[a.ToolUseID]; exists {
+			return nil
+		}
+		if len(c.data.InputDigest) >= 1000 {
+			return nil
+		}
+	} else {
+		if _, exists := c.data.Observed[a.ToolUseID]; exists {
+			return nil
+		}
+		if len(c.data.Observed) >= 1000 {
+			return nil
+		}
 	}
-	if _, exists := c.data.Observed[a.ToolUseID]; !exists {
-		c.data.ObservedOrder = append(c.data.ObservedOrder, a.ToolUseID)
+	before := cloneAssessmentState(c.data)
+	defer func() {
+		if err != nil {
+			c.data = before
+		}
+	}()
+	if a.Kind == "tool_use" {
+		input := a.Detail
+		if len(input) > 1<<20 {
+			input = input[:1<<20]
+		}
+		c.data.InputDigest[a.ToolUseID] = fmt.Sprintf("%x", sha256.Sum256([]byte(input)))
+		pending := map[string]uint64{}
+		for key, h := range c.data.Hypotheses {
+			if h.Marker != "" && h.Revision > 0 && (h.Status == "candidate" || h.Status == "testing" || h.Status == "verified") {
+				pending[key] = h.Revision
+			}
+		}
+		c.data.PendingSignals[a.ToolUseID] = pending
+		return c.save()
 	}
+	pending := c.data.PendingSignals[a.ToolUseID]
+	delete(c.data.PendingSignals, a.ToolUseID)
+	if a.IsError {
+		return c.save()
+	}
+	c.data.ObservedOrder = append(c.data.ObservedOrder, a.ToolUseID)
 	c.data.Observed[a.ToolUseID] = a.Tool
+	detail := a.Detail
+	complete := detail != "" && len(detail) <= 1<<20
+	if len(detail) > 1<<20 {
+		detail = detail[:1<<20]
+	}
+	c.data.ObservedDigest[a.ToolUseID] = fmt.Sprintf("%x", sha256.Sum256([]byte(detail)))
+	// An empty or truncated output is unknown, never a negative control.
+	if complete {
+		for key, revision := range pending {
+			h := c.data.Hypotheses[key]
+			if h.Revision != revision || h.Marker == "" {
+				continue
+			}
+			if c.data.HypothesisSignal[key] == nil {
+				c.data.HypothesisSignal[key] = map[string]bool{}
+			}
+			c.data.HypothesisSignal[key][a.ToolUseID] = strings.Contains(detail, h.Marker)
+		}
+	}
 	return c.save()
 }
 
@@ -164,7 +259,15 @@ func (c *assessmentController) evidence(ref string) bool {
 			return false
 		}
 		b, err := os.ReadFile(path)
-		return err == nil && fmt.Sprintf("%x", sha256.Sum256(b)) == c.data.SpecialistImport
+		if err != nil || fmt.Sprintf("%x", sha256.Sum256(b)) != c.data.SpecialistImport {
+			return false
+		}
+		var report struct {
+			InputsSHA256 struct {
+				Assessment string `json:"assessment"`
+			} `json:"inputs_sha256"`
+		}
+		return c.evidence("browser:assessment-input.json") && json.Unmarshal(b, &report) == nil && report.InputsSHA256.Assessment == c.data.BrowserImport
 	}
 	if ref == "browser:assessment-input.json" && c.data.BrowserImport != "" {
 		path := filepath.Join(filepath.Dir(c.path), "assessment-input.json")
@@ -268,11 +371,27 @@ func (c *assessmentController) runOfflineReview(ctx context.Context) error {
 		return err
 	}
 	var report struct {
-		Schema   int      `json:"schema"`
-		Pipeline string   `json:"pipeline"`
-		Roles    []string `json:"roles_executed"`
+		Schema         int      `json:"schema"`
+		Pipeline       string   `json:"pipeline"`
+		PipelineSchema int      `json:"pipeline_schema"`
+		Roles          []string `json:"roles_executed"`
+		InputsSHA256   struct {
+			Assessment string `json:"assessment"`
+		} `json:"inputs_sha256"`
 	}
-	if json.Unmarshal(b, &report) != nil || report.Schema != 1 || report.Pipeline != "artex-coordinated-offline-v1" || len(report.Roles) < 1 {
+	assessmentPath := filepath.Join(dir, "assessment-input.json")
+	var assessmentBytes []byte
+	var assessmentErr error
+	if !regularBoundedFile(assessmentPath, 4<<20) {
+		assessmentErr = fmt.Errorf("assessment input missing or unsafe")
+	} else {
+		assessmentBytes, assessmentErr = os.ReadFile(assessmentPath)
+	}
+	assessmentDigest := ""
+	if assessmentErr == nil {
+		assessmentDigest = fmt.Sprintf("%x", sha256.Sum256(assessmentBytes))
+	}
+	if json.Unmarshal(b, &report) != nil || assessmentErr != nil || report.Schema != 1 || report.Pipeline != "artex-coordinated-offline-v1" || report.PipelineSchema != 2 || report.InputsSHA256.Assessment != assessmentDigest || assessmentDigest != c.data.BrowserImport || len(report.Roles) < 1 {
 		return fmt.Errorf("invalid specialist output")
 	}
 	c.data.SpecialistImport = fmt.Sprintf("%x", sha256.Sum256(b))
@@ -333,6 +452,7 @@ func assessmentText(s string) string {
 }
 
 func (c *assessmentController) gaps() []string {
+	validEvidence := c.evidenceCache()
 	var gaps []string
 	if c.data.Scope == "" {
 		gaps = append(gaps, "scope not recorded")
@@ -341,6 +461,9 @@ func (c *assessmentController) gaps() []string {
 		gaps = append(gaps, "no surface coverage recorded")
 	}
 	for key, item := range c.data.Coverage {
+		if (item.Status == "visited" || item.Status == "verified") && !validEvidence(item.Evidence) {
+			gaps = append(gaps, "unresolved coverage evidence: "+key)
+		}
 		if item.Status == "discovered" || item.Status == "attempted" {
 			gaps = append(gaps, "unfinished coverage: "+key)
 		}
@@ -355,24 +478,108 @@ func (c *assessmentController) gaps() []string {
 		if item.Status == "blocked" {
 			gaps = append(gaps, "blocked hypothesis: "+key)
 		}
-		if item.Status == "verified" && c.data.Findings[key].Hypothesis == "" {
+		if item.Status == "verified" && c.findingError(key, c.data.Findings[key]) != nil {
 			gaps = append(gaps, "unreported verified hypothesis: "+key)
 		}
 	}
 	for key, item := range c.data.Specialists {
+		if item.Status == "completed" && !validEvidence(item.Evidence) {
+			gaps = append(gaps, "unresolved specialist evidence: "+key)
+		}
 		if item.Status == "assigned" {
 			gaps = append(gaps, "unfinished specialist: "+key)
+		} else if item.Status == "blocked" {
+			gaps = append(gaps, "blocked specialist: "+key)
 		}
 	}
 	sort.Strings(gaps)
 	return gaps
 }
 
+// resumeQueue converts durable assessment state into deterministic, actionable
+// work so a later turn can continue without rebuilding its own checklist.
+func (c *assessmentController) resumeQueue() []assessmentResumeItem {
+	validEvidence := c.evidenceCache()
+	queue := []assessmentResumeItem{}
+	add := func(priority int, category, key, status, next, blocker string) {
+		if next == "" {
+			switch status {
+			case "blocked", "skipped":
+				next = "Resolve the blocker if possible; otherwise record the limitation and continue other in-scope work."
+			case "verified":
+				next = "Attach evidence, negative control, and independent recheck to the finding record."
+			default:
+				next = "Resume this item from its current status and update its evidence or blocker."
+			}
+		}
+		queue = append(queue, assessmentResumeItem{Priority: priority, Category: category, Key: key, Status: status, NextAction: next, Blocker: blocker})
+	}
+	if c.data.Scope == "" {
+		add(0, "scope", "approved_scope", "missing", "Record the approved target and rules reference before making requests.", "")
+	}
+	if len(c.data.Coverage) == 0 {
+		add(1, "coverage", "surface_inventory", "missing", "Map the approved target and record discovered routes and roles before testing.", "")
+	}
+	for key, item := range c.data.Coverage {
+		if (item.Status == "visited" || item.Status == "verified") && !validEvidence(item.Evidence) {
+			add(1, "coverage", key, "stale", "Refresh or reimport the evidence for this route before completing the assessment.", "evidence changed or expired")
+			continue
+		}
+		switch item.Status {
+		case "discovered", "attempted":
+			add(1, "coverage", key, item.Status, item.NextAction, item.Blocker)
+		case "blocked", "skipped":
+			add(3, "coverage", key, item.Status, item.NextAction, item.Blocker)
+		}
+	}
+	for key, item := range c.data.Hypotheses {
+		switch item.Status {
+		case "candidate", "testing":
+			add(1, "hypothesis", key, item.Status, item.NextAction, item.Blocker)
+		case "blocked":
+			add(3, "hypothesis", key, item.Status, item.NextAction, item.Blocker)
+		case "verified":
+			if c.findingError(key, c.data.Findings[key]) != nil {
+				add(0, "finding", key, "unreported", "Record the marker-positive evidence, distinct negative control, and independent recheck.", "")
+			}
+		}
+	}
+	for key, item := range c.data.Specialists {
+		if item.Status == "completed" && !validEvidence(item.Evidence) {
+			add(1, "specialist", key, "stale", "Refresh the browser checkpoint and rerun its specialist review.", "evidence changed or expired")
+			continue
+		}
+		if item.Status == "assigned" {
+			add(2, "specialist", key, item.Status, item.NextAction, item.Blocker)
+		} else if item.Status == "blocked" {
+			add(3, "specialist", key, item.Status, item.NextAction, item.Blocker)
+		}
+	}
+	sort.Slice(queue, func(i, j int) bool {
+		if queue[i].Priority != queue[j].Priority {
+			return queue[i].Priority < queue[j].Priority
+		}
+		if queue[i].Category != queue[j].Category {
+			return queue[i].Category < queue[j].Category
+		}
+		return queue[i].Key < queue[j].Key
+	})
+	return queue
+}
+
 func (c *assessmentController) ready() bool {
-	if c.data.Stage != "report" || c.data.Outcome == "running" {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.data.Stage != "report" || (c.data.Outcome != "complete" && c.data.Outcome != "partial") {
 		return false
 	}
-	return true
+	gaps := c.gaps()
+	for _, gap := range gaps {
+		if assessmentBlockingGap(gap) {
+			return false
+		}
+	}
+	return c.data.Outcome == "partial" || len(gaps) == 0
 }
 
 func (c *assessmentController) tool() actool.CoreTool {
@@ -380,16 +587,20 @@ func (c *assessmentController) tool() actool.CoreTool {
 		Name:        "assessment_control",
 		Description: "Read or update the durable pentest stage, role/route/method coverage, test hypotheses, specialist handoffs and independently checked findings. Call snapshot at start and before reporting. Tool calls alone are not evidence.",
 		Schema: map[string]any{"type": "object", "properties": map[string]any{
-			"action": map[string]any{"type": "string", "enum": []string{"snapshot", "tools", "evidence", "import_browser", "review", "scope", "coverage", "hypothesis", "specialist", "finding", "advance", "finish"}},
+			"action": map[string]any{"type": "string", "enum": []string{"snapshot", "resume", "tools", "evidence", "import_browser", "review", "scope", "coverage", "hypothesis", "specialist", "finding", "advance", "finish"}},
 			"key":    map[string]any{"type": "string"}, "status": map[string]any{"type": "string"}, "description": map[string]any{"type": "string"},
+			"offset": map[string]any{"type": "integer", "minimum": 0}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}, "category": map[string]any{"type": "string", "enum": []string{"scope", "coverage", "hypothesis", "finding", "specialist"}},
 			"query": map[string]any{"type": "string", "description": "tool capability to find"},
 			"role":  map[string]any{"type": "string", "description": "account role, or anonymous"}, "method": map[string]any{"type": "string", "description": "HTTP method, or BROWSER for navigation"}, "surface": map[string]any{"type": "string", "description": "exact scoped route or feature"}, "risk": map[string]any{"type": "string", "description": "test family, or auth for login coverage"},
-			"evidence": map[string]any{"type": "string"}, "expected": map[string]any{"type": "string"}, "observation": map[string]any{"type": "string"}, "next_action": map[string]any{"type": "string"}, "blocker": map[string]any{"type": "string"},
+			"evidence": map[string]any{"type": "string"}, "expected": map[string]any{"type": "string"}, "marker": map[string]any{"type": "string", "description": "Exact 4-80 character test marker declared before sending requests; controller checks evidence and recheck contain it and negative control does not"}, "observation": map[string]any{"type": "string"}, "next_action": map[string]any{"type": "string"}, "blocker": map[string]any{"type": "string"},
 			"control": map[string]any{"type": "string"}, "recheck": map[string]any{"type": "string"},
 		}, "required": []string{"action"}},
 		Run: func(ctx context.Context, in json.RawMessage, _ *actool.ToolContext) (actool.Result, error) {
 			var q struct {
 				Action      string `json:"action"`
+				Offset      int    `json:"offset"`
+				Limit       int    `json:"limit"`
+				Category    string `json:"category"`
 				Key         string `json:"key"`
 				Status      string `json:"status"`
 				Role        string `json:"role"`
@@ -400,6 +611,7 @@ func (c *assessmentController) tool() actool.CoreTool {
 				Description string `json:"description"`
 				Evidence    string `json:"evidence"`
 				Expected    string `json:"expected"`
+				Marker      string `json:"marker"`
 				Observation string `json:"observation"`
 				NextAction  string `json:"next_action"`
 				Blocker     string `json:"blocker"`
@@ -424,7 +636,36 @@ func (c *assessmentController) tool() actool.CoreTool {
 				if len(recent) > 12 {
 					recent = recent[len(recent)-12:]
 				}
-				b, _ := json.Marshal(map[string]any{"stage": c.data.Stage, "outcome": c.data.Outcome, "scope": c.data.Scope, "coverage_status": counts, "hypotheses": len(c.data.Hypotheses), "specialists": len(c.data.Specialists), "findings": len(c.data.Findings), "gaps": gaps, "recent_tool_result_ids": recent})
+				queue := c.resumeQueue()
+				queueCount := len(queue)
+				if queueCount > 100 {
+					queue = queue[:100]
+				}
+				b, _ := json.Marshal(map[string]any{"stage": c.data.Stage, "outcome": c.data.Outcome, "scope": c.data.Scope, "coverage_status": counts, "hypotheses": len(c.data.Hypotheses), "specialists": len(c.data.Specialists), "findings": len(c.data.Findings), "gaps": gaps, "resume_queue_total": queueCount, "resume_queue": queue, "recent_tool_result_ids": recent})
+				return actool.Text(string(b)), nil
+			}
+			if q.Action == "resume" {
+				if q.Offset < 0 || q.Limit < 0 || q.Limit > 100 {
+					return actool.Errorf("resume requires offset >= 0 and limit between 1 and 100"), nil
+				}
+				limit := q.Limit
+				if limit == 0 {
+					limit = 50
+				}
+				queue := []assessmentResumeItem{}
+				for _, item := range c.resumeQueue() {
+					if (q.Category == "" || item.Category == q.Category) && (q.Status == "" || item.Status == q.Status) {
+						queue = append(queue, item)
+					}
+				}
+				total := len(queue)
+				start := min(q.Offset, total)
+				end := start + min(limit, total-start)
+				var next any
+				if end < total {
+					next = end
+				}
+				b, _ := json.Marshal(map[string]any{"total": total, "offset": start, "next_offset": next, "items": queue[start:end]})
 				return actool.Text(string(b)), nil
 			}
 			if q.Action == "tools" {
@@ -442,19 +683,43 @@ func (c *assessmentController) tool() actool.CoreTool {
 				return actool.Text(string(b)), nil
 			}
 			if q.Action == "evidence" {
-				var matches []map[string]string
+				var matches []map[string]any
+				var signals map[string]bool
+				if q.Key != "" {
+					signals = c.data.HypothesisSignal[assessmentText(q.Key)]
+				}
 				for i := len(c.data.ObservedOrder) - 1; i >= 0 && len(matches) < 24; i-- {
 					id := c.data.ObservedOrder[i]
 					name := c.data.Observed[id]
 					if q.Query == "" || strings.Contains(strings.ToLower(name), strings.ToLower(q.Query)) {
-						matches = append(matches, map[string]string{"ref": "tool:" + id, "tool": name})
+						entry := map[string]any{"ref": "tool:" + id, "tool": name}
+						if signals != nil {
+							matched, exists := signals[id]
+							if exists {
+								entry["marker_match"] = matched
+							}
+						}
+						if digest := c.data.ObservedDigest[id]; digest != "" {
+							entry["result_fingerprint_sha256_1m"] = digest
+						}
+						if digest := c.data.InputDigest[id]; digest != "" {
+							entry["input_fingerprint_sha256_1m"] = digest
+						}
+						matches = append(matches, entry)
 					}
 				}
 				b, _ := json.Marshal(matches)
 				return actool.Text(string(b)), nil
 			}
+			before := cloneAssessmentState(c.data)
+			committed := false
+			defer func() {
+				if !committed {
+					c.data = before
+				}
+			}()
 			key := assessmentText(q.Key)
-			item := assessmentItem{Status: q.Status, Role: assessmentText(q.Role), Method: assessmentText(q.Method), Surface: assessmentText(q.Surface), Risk: assessmentText(q.Risk), Description: assessmentText(q.Description), Evidence: assessmentText(q.Evidence), Expected: assessmentText(q.Expected), Observation: assessmentText(q.Observation), NextAction: assessmentText(q.NextAction), Blocker: assessmentText(q.Blocker)}
+			item := assessmentItem{Status: q.Status, Role: assessmentText(q.Role), Method: assessmentText(q.Method), Surface: assessmentText(q.Surface), Risk: assessmentText(q.Risk), Description: assessmentText(q.Description), Evidence: assessmentText(q.Evidence), Expected: assessmentText(q.Expected), Marker: assessmentText(q.Marker), Observation: assessmentText(q.Observation), NextAction: assessmentText(q.NextAction), Blocker: assessmentText(q.Blocker)}
 			switch q.Action {
 			case "import_browser":
 				if err := c.importBrowser(); err != nil {
@@ -465,10 +730,10 @@ func (c *assessmentController) tool() actool.CoreTool {
 					return actool.Errorf(err.Error()), nil
 				}
 			case "scope":
-				if q.Evidence == "" {
-					return actool.Errorf("scope requires an approved scope reference"), nil
+				newScope := strings.TrimSpace(q.Evidence)
+				if newScope == "" || len(newScope) > 400 {
+					return actool.Errorf("scope requires a nonempty approved scope reference of at most 400 bytes"), nil
 				}
-				newScope := assessmentText(q.Evidence)
 				if c.data.Scope != "" && c.data.Scope != newScope {
 					c.data.Coverage = map[string]assessmentItem{}
 					c.data.Hypotheses = map[string]assessmentItem{}
@@ -478,6 +743,10 @@ func (c *assessmentController) tool() actool.CoreTool {
 					c.data.SpecialistImport = ""
 					c.data.Observed = map[string]string{}
 					c.data.ObservedOrder = nil
+					c.data.ObservedDigest = map[string]string{}
+					c.data.InputDigest = map[string]string{}
+					c.data.HypothesisSignal = map[string]map[string]bool{}
+					c.data.PendingSignals = map[string]map[string]uint64{}
 					c.data.Stage, c.data.Outcome = "scope", "running"
 				}
 				c.data.Scope = newScope
@@ -524,8 +793,40 @@ func (c *assessmentController) tool() actool.CoreTool {
 				if q.Action == "hypothesis" && (item.Expected == "" || item.NextAction == "") {
 					return actool.Errorf("hypothesis requires expected signal and next action"), nil
 				}
+				if q.Action == "hypothesis" {
+					prior := c.data.Hypotheses[key]
+					if item.Marker == "" {
+						item.Marker = prior.Marker
+					}
+					item.Revision = prior.Revision
+					if item.Revision == 0 || prior.Marker != item.Marker || prior.Expected != item.Expected {
+						item.Revision++
+						delete(c.data.HypothesisSignal, key)
+						delete(c.data.Findings, key)
+					}
+					if item.Status != "verified" {
+						delete(c.data.Findings, key)
+					}
+				}
+				if q.Action == "hypothesis" && item.Marker != "" {
+					if len(item.Marker) < 4 || len(item.Marker) > 80 || strings.ContainsAny(item.Marker, "\r\n\x00") {
+						return actool.Errorf("marker must be 4-80 characters without line breaks or NUL"), nil
+					}
+					prior := c.data.Hypotheses[key]
+					if prior.Marker != item.Marker {
+						c.data.HypothesisSignal[key] = map[string]bool{}
+					}
+				} else if q.Action == "hypothesis" && item.Status != "blocked" && item.Status != "rejected" {
+					return actool.Errorf("active hypothesis requires an exact marker so evidence can be checked against its control"), nil
+				}
 				if q.Action == "hypothesis" && (item.Status == "verified" || item.Status == "rejected") && item.Observation == "" {
 					return actool.Errorf("resolved hypothesis requires an observation"), nil
+				}
+				if q.Action == "hypothesis" && item.Status == "verified" && !c.signalMatches(key, item.Evidence, true) {
+					return actool.Errorf("verified hypothesis requires a complete result from a call started after marker registration"), nil
+				}
+				if q.Action == "hypothesis" && item.Status == "rejected" && item.Marker != "" && !c.signalMatches(key, item.Evidence, false) {
+					return actool.Errorf("rejected hypothesis requires a recorded negative signal; missing or incomplete output is unknown"), nil
 				}
 				switch q.Action {
 				case "coverage":
@@ -536,16 +837,11 @@ func (c *assessmentController) tool() actool.CoreTool {
 					c.data.Specialists[key] = item
 				}
 			case "finding":
-				if key == "" || q.Evidence == "" || q.Control == "" || q.Recheck == "" || q.Evidence == q.Control || q.Evidence == q.Recheck || q.Control == q.Recheck {
-					return actool.Errorf("finding needs key, observed evidence, negative control and independent recheck references"), nil
+				finding := assessmentFinding{Hypothesis: key, Evidence: assessmentText(q.Evidence), Control: assessmentText(q.Control), Recheck: assessmentText(q.Recheck)}
+				if err := c.findingError(key, finding); err != nil {
+					return actool.Errorf(err.Error()), nil
 				}
-				if c.data.Hypotheses[key].Status != "verified" {
-					return actool.Errorf("verify the linked hypothesis first"), nil
-				}
-				if !c.evidence(q.Evidence) || !c.evidence(q.Control) || !c.evidence(q.Recheck) {
-					return actool.Errorf("finding references must identify successful observed tool results"), nil
-				}
-				c.data.Findings[key] = assessmentFinding{Hypothesis: key, Evidence: assessmentText(q.Evidence), Control: assessmentText(q.Control), Recheck: assessmentText(q.Recheck)}
+				c.data.Findings[key] = finding
 			case "advance":
 				index := -1
 				for i, s := range assessmentStages {
@@ -584,7 +880,7 @@ func (c *assessmentController) tool() actool.CoreTool {
 					return actool.Errorf("finish only after report stage"), nil
 				}
 				for _, gap := range c.gaps() {
-					if strings.HasPrefix(gap, "unfinished") || strings.HasPrefix(gap, "unresolved") || strings.HasPrefix(gap, "unreported") || gap == "scope not recorded" || gap == "no surface coverage recorded" {
+					if assessmentBlockingGap(gap) {
 						return actool.Errorf("unfinished assessment: " + gap), nil
 					}
 				}
@@ -595,9 +891,13 @@ func (c *assessmentController) tool() actool.CoreTool {
 			default:
 				return actool.Errorf("unknown action"), nil
 			}
+			if q.Action != "finish" {
+				c.data.Outcome = "running"
+			}
 			if err := c.save(); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
+			committed = true
 			b, _ := json.Marshal(map[string]any{"stage": c.data.Stage, "outcome": c.data.Outcome, "gaps": c.gaps()})
 			return actool.Text(string(b)), nil
 		},
