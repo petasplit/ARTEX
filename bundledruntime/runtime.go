@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +21,40 @@ import (
 	"strings"
 	"time"
 )
+
+// Manifest identifies the exact browser runtimes compiled into the
+// Windows single-file edition. It contains no credentials or user data.
+type Manifest struct {
+	Schema          int    `json:"schema"`
+	Platform        string `json:"platform"`
+	Python          string `json:"python"`
+	Playwright      string `json:"playwright_python"`
+	Cryptography    string `json:"cryptography"`
+	Node            string `json:"node"`
+	PlaywrightMCP   string `json:"playwright_mcp"`
+	PythonSHA256    string `json:"python_exe_sha256"`
+	NodeSHA256      string `json:"node_exe_sha256"`
+	ChromiumSHA256  string `json:"chromium_exe_sha256"`
+}
+
+func ReadManifest(paths Paths) (Manifest, error) {
+	var info Manifest
+	name := filepath.Join(paths.Root, "runtime-manifest.json")
+	stat, err := os.Lstat(name)
+	if err != nil || !stat.Mode().IsRegular() || stat.Size() > 16384 {
+		return info, errors.New("embedded dependency manifest missing")
+	}
+	data, err := os.ReadFile(name)
+	if err != nil || json.Unmarshal(data, &info) != nil {
+		return info, errors.New("embedded dependency manifest invalid")
+	}
+	if info.Schema != 1 || info.Platform != "windows-amd64" ||
+		info.Python == "" || info.Playwright == "" || info.Node == "" ||
+		info.Cryptography == "" || info.PlaywrightMCP == "" {
+		return info, errors.New("embedded dependency manifest incomplete")
+	}
+	return info, nil
+}
 
 type Paths struct {
 	Root        string
@@ -152,6 +187,7 @@ func verifyCriticalBytes(data []byte, root string) error {
 	}
 	critical := map[string]bool{
 		"python/python.exe": true,
+		"runtime-manifest.json": true,
 		"python/python314._pth": true,
 		"node/node.exe": true,
 		"mcp/node_modules/@playwright/mcp/cli.js": true,
@@ -262,6 +298,7 @@ func bundleInstalled(root, digest string) bool {
 func verifyRuntimeFiles(paths Paths) error {
 	for _, file := range []string{
 		paths.Python,
+		filepath.Join(paths.Root, "runtime-manifest.json"),
 		paths.Node,
 		paths.MCPCLI,
 		filepath.Join(paths.BinDir, "playwright-mcp.cmd"),
