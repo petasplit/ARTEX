@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"net/url"
+	"net/http"
+	"strconv"
 
 	"github.com/Autumn-27/artex/egress"
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/networkquota"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -25,9 +28,25 @@ import (
 func withWebFetch(ctx context.Context, tools []actool.CoreTool, proxy, caCert string) []actool.CoreTool {
 	scope, scoped := intercept.TargetScopeFromContext(ctx)
 	gated := scoped && scope.Enabled != nil && scope.Enabled()
-	webFetch := actool.NewWebFetch(actool.WebFetchConfig{Proxy: proxy, CACert: caCert, CheckRedirect: intercept.RedirectCheck("WebFetch"),
+	webFetch := actool.NewWebFetch(actool.WebFetchConfig{Proxy: proxy, CACert: caCert, CheckRedirect: webFetchRedirectQuota,
 		DialContext: intercept.PinnedDialer("WebFetch", scoped), DisableDirectRetry: gated})
 	return append(tools[:len(tools):len(tools)], governedFetch{webFetch})
+}
+
+// Norma's WebFetch HTTP client performs redirects inside its single tool call.
+// The wrapper in governedFetch charges the initial request; charge EACH
+// subsequently approved redirect hop here. Never charge a blocked hop or
+// mistake a tool invocation for an accurate per-request count.
+func webFetchRedirectQuota(req *http.Request, via []*http.Request) error {
+	if err := intercept.RedirectCheck("WebFetch")(req, via); err != nil {
+		return err
+	}
+	if len(via) == 0 {
+		return nil
+	}
+	scope, _ := intercept.TargetScopeFromContext(req.Context())
+	id, _ := strconv.ParseInt(scope.TaskID, 10, 64)
+	return networkquota.Reserve(req.Context(), id)
 }
 
 // egressGovernor resolves the governor of a WebFetch call, once per call so a
