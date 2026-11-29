@@ -66,10 +66,10 @@ func (p *pinnedBrowserProxy) start(ctx context.Context) (string, error) {
 	}
 	p.listener = ln
 	p.server = &http.Server{
-		Handler: p,
+		Handler:           p,
 		ReadHeaderTimeout: 5 * time.Second,
-		IdleTimeout: 15 * time.Second,
-		MaxHeaderBytes: 1 << 16,
+		IdleTimeout:       15 * time.Second,
+		MaxHeaderBytes:    1 << 16,
 	}
 	go func() { _ = p.server.Serve(ln) }()
 	go func() {
@@ -136,14 +136,17 @@ func (p *pinnedBrowserProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	upstream := &http.Transport{
-		Proxy: nil,
-		DialContext: intercept.PinnedDialer("run_managed_browser_plan", true),
-		DisableKeepAlives: true,
-		ForceAttemptHTTP2: false,
+		Proxy:              nil,
+		DialContext:        intercept.PinnedDialer("run_managed_browser_plan", true),
+		DisableKeepAlives:  true,
+		ForceAttemptHTTP2:  false,
 	}
 	defer upstream.CloseIdleConnections()
 	request := r.Clone(ctx)
 	request.RequestURI = ""
+	// Do not let an HTTP proxy client inject an alternate virtual host while
+	// the native pin dialer validates only the explicit URL authority.
+	request.Host = request.URL.Host
 	request.Header.Del("Proxy-Authorization")
 	request.Header.Del("Proxy-Connection")
 	response, err := upstream.RoundTrip(request)
