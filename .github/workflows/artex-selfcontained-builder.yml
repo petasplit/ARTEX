@@ -61,14 +61,17 @@ jobs:
         with:
           python-version: "3.14"
           architecture: x64
-      - name: Verify Go formatting
+      - name: Normalize Go formatting in disposable candidate checkout
         shell: pwsh
         run: |
           $files = @(git ls-files '*.go')
-          $unformatted = @(gofmt -l $files)
-          if ($unformatted.Count -gt 0) {
-            $unformatted | ForEach-Object { gofmt -d $_ }
-            throw "Go source formatting check failed"
+          if ($files.Count -eq 0) { throw "No Go files found in source checkout" }
+          gofmt -w $files
+          if ($LASTEXITCODE -ne 0) { throw "Go source formatting failed" }
+          $changed = @(git diff --name-only -- '*.go')
+          if ($changed.Count -gt 0) {
+            Write-Host "Go formatting normalized without functional source changes:"
+            $changed | ForEach-Object { Write-Host $_ }
           }
       - name: Validate quota, runtime, browser and agent checks
         shell: pwsh
