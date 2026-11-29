@@ -1,0 +1,74 @@
+package bundledruntime
+
+import (
+	"archive/zip"
+	"bytes"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func archive(t *testing.T, entries map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	for name, data := range entries {
+		f, err := w.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Write([]byte(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestEmbeddedRuntimeZipSafeExtraction(t *testing.T) {
+	root := t.TempDir()
+	valid := archive(t, map[string]string{
+		"python/python.exe": "python",
+		"skills/authenticated-browser-engine/scripts/crawl.py": "browser",
+		"skills/specialist-review-suite/scripts/pipeline.py": "review",
+		"browsers/chromium-42/chrome-win64/chrome.exe": "chrome",
+	})
+	if err := extract(valid, root); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyRuntimeFiles(runtimePaths(root)); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Lstat(filepath.Join(root, "python", "python.exe")); err != nil || !st.Mode().IsRegular() {
+		t.Fatal("runtime was not extracted")
+	}
+}
+
+func TestEmbeddedRuntimeZipRejectsTraversalAndDuplicates(t *testing.T) {
+	for _, name := range []string{"../bad", "/absolute", "foo/../bad", "a\\b", "C:/windows/system32/evil", ".hidden"} {
+		t.Run(name, func(t *testing.T) {
+			if err := extract(archive(t, map[string]string{name: "x"}), t.TempDir()); err == nil {
+				t.Fatal("unsafe runtime entry was accepted")
+			}
+		})
+	}
+	buf := archive(t, map[string]string{"python/python.exe": "good"})
+	root := t.TempDir()
+	if err := extract(buf, root); err != nil {
+		t.Fatal(err)
+	}
+	if err := extract(buf, root); err == nil {
+		t.Fatal("existing file must not be overwritten")
+	}
+}
+
+func TestRegularBuildHasNoEmbeddedRuntime(t *testing.T) {
+	if !Present() {
+		paths, err := Ensure()
+		if err != nil || paths.Root != "" {
+			t.Fatalf("default build unexpectedly tried to unpack: %+v %v", paths, err)
+		}
+	}
+}
