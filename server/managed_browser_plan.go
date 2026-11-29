@@ -161,6 +161,15 @@ func managedBrowserVaultConfined(plan managedBrowserPlan) bool {
 }
 
 func managedBrowserPython() (string, []string) {
+	if bundled := os.Getenv("ARTEX_BUNDLED_PYTHON"); bundled != "" {
+		// Self-contained executable: do not fall back to ambient Python if
+		// the packaged interpreter was removed or damaged after extraction.
+		if st, err := os.Lstat(bundled); err == nil && st.Mode().IsRegular() &&
+			st.Mode()&os.ModeSymlink == 0 {
+			return bundled, nil
+		}
+		return "", nil
+	}
 	if runtime.GOOS == "windows" {
 		if py, err := exec.LookPath("py.exe"); err == nil {
 			return py, []string{"-3"}
