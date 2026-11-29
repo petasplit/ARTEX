@@ -12,10 +12,13 @@ Python, Playwright, Chromium, Node.js and Playwright MCP executable. The
 - The versioned ZIP becomes a Go `go:embed` resource in the compiled
   `artex-selfcontained-windows-amd64.exe`, not a companion download.
 - On first startup the EXE extracts the resource into a SHA-256-versioned
-  private user cache. The runtime is then available offline. If extraction,
-  required skill paths or the packaged Python fail, ARTEX does **not** fall
-  back to ambient Python. Node/MCP are placed at the front of the process
-  PATH, and the bundled browser is used through `PLAYWRIGHT_BROWSERS_PATH`.
+  private user cache. The runtime is then available offline. Every packaged
+  file is checked against the compiled ZIP on subsequent starts, and unexpected
+  files—including injected Python startup hooks—cause a fail-closed error.
+  Python bytecode cache writes are disabled for bundled interpreters. If
+  extraction, required skill paths or the packaged Python fail, ARTEX does
+  **not** fall back to ambient Python. Node/MCP are placed at the front of the
+  process PATH, and Chromium is selected through `PLAYWRIGHT_BROWSERS_PATH`.
 - `artex.exe -verify-bundled-runtime` exercises the packaged Python imports,
   the local Node executable and the presence of Chromium without starting
   PostgreSQL or opening a network connection. The self-contained build
@@ -43,8 +46,11 @@ standalone app.
   directory) and `ARTEX_NETWORK_QUOTA_LIMIT` (positive integer), cooperating
   Go and Python clients consume the same persistent task ledger.
 - Setting `ARTEX_NETWORK_QUOTA_STRICT=1` additionally denies arbitrary
-  Bash/shell, external MCP processes, unmetered search, deferred execution
-  and unrecognized tools at the ARTEX tool boundary. Approved WebFetch
+  Bash/shell, external MCP processes, unmetered search, deferred execution,
+  SDK-native WebSearch (constructed after ARTEX tool resolution), and
+  unrecognized tools at the ARTEX tool boundary. Spoofed WebFetch and managed
+  browser tool names are blocked unless they carry the identity of the compiled
+  ARTEX implementation through its trusted wrappers. Approved WebFetch
   and managed browser navigation remain available. This opt-in changes
   ARTEX functionality, intentionally; its complete tool catalogue is not
   usable while the strict bound is active.
