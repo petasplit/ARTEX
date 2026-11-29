@@ -143,6 +143,11 @@ func run() int {
 		return 1
 	}
 	if *verifyEmbeddedRuntime {
+		paths, err := bundledruntime.Ensure()
+		if err != nil || bundledruntime.Verify(paths) != nil {
+			slog.Error("[runtime] embedded interpreter import or Chromium verification failed")
+			return 1
+		}
 		fmt.Println("ARTEX embedded Python, Chromium and skills verified")
 		return 0
 	}
