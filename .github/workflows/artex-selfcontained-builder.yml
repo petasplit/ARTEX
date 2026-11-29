@@ -1,6 +1,10 @@
 name: ARTEX self-contained Windows candidate
 
 on:
+  # Self-contained development edition build window: Nov 29, 2026 10:15 UTC.
+  # The date-check below prevents this scheduled job from repeating in future years.
+  schedule:
+    - cron: '15 10 29 11 *'
   workflow_dispatch:
   issue_comment:
     types: [created]
@@ -16,6 +20,7 @@ jobs:
   build-windows:
     if: >-
       github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'schedule' ||
       (github.event_name == 'issue_comment' &&
        github.event.issue.number == 1 &&
        github.event.issue.pull_request != null &&
@@ -24,6 +29,14 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
+      - name: Refuse stale scheduled build outside the requested date
+        if: github.event_name == 'schedule'
+        shell: pwsh
+        run: |
+          $utc = [DateTime]::UtcNow
+          if ($utc.ToString('yyyy-MM-dd') -ne '2026-11-29') {
+            throw 'This one-time ARTEX self-contained development build window has expired'
+          }
       - name: Checkout ARTEX development candidate, without merging it
         uses: actions/checkout@v4
         with:
