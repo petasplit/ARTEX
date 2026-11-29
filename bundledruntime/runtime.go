@@ -24,6 +24,10 @@ type Paths struct {
 	Python      string
 	Skills      string
 	BrowserRoot string
+	Node        string
+	NodeDir     string
+	BinDir      string
+	MCPCLI      string
 }
 
 const (
@@ -107,6 +111,10 @@ func Verify(paths Paths) error {
 	if err := command.Run(); err != nil {
 		return errors.New("embedded Python dependencies could not be imported")
 	}
+	node := exec.Command(paths.Node, "--version")
+	if err := node.Run(); err != nil {
+		return errors.New("embedded Node.js runtime could not start")
+	}
 	entries, err := filepath.Glob(filepath.Join(paths.BrowserRoot, "chromium-*", "chrome-win64", "chrome.exe"))
 	if err != nil || len(entries) == 0 {
 		return errors.New("embedded Chromium executable is missing")
@@ -120,6 +128,10 @@ func runtimePaths(root string) Paths {
 		Python:      filepath.Join(root, "python", "python.exe"),
 		Skills:      filepath.Join(root, "skills"),
 		BrowserRoot: filepath.Join(root, "browsers"),
+		Node:        filepath.Join(root, "node", "node.exe"),
+		NodeDir:     filepath.Join(root, "node"),
+		BinDir:      filepath.Join(root, "bin"),
+		MCPCLI:      filepath.Join(root, "mcp", "node_modules", "@playwright", "mcp", "cli.js"),
 	}
 }
 
@@ -140,6 +152,9 @@ func bundleInstalled(root, digest string) bool {
 func verifyRuntimeFiles(paths Paths) error {
 	for _, file := range []string{
 		paths.Python,
+		paths.Node,
+		paths.MCPCLI,
+		filepath.Join(paths.BinDir, "playwright-mcp.cmd"),
 		filepath.Join(paths.Skills, "authenticated-browser-engine", "scripts", "crawl.py"),
 		filepath.Join(paths.Skills, "specialist-review-suite", "scripts", "pipeline.py"),
 	} {
