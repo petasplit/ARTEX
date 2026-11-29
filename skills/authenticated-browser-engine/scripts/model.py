@@ -162,11 +162,24 @@ def validate_plan(plan: dict) -> dict:
             raise ValueError("vault directory required")
         if vault.get("ttl_seconds", 3600) not in range(60, 86401):
             raise ValueError("session vault ttl must be 60-86400 seconds")
+    socket_policy = plan.get("websocket_policy", "block")
+    if socket_policy not in ("block", "bounded"):
+        raise ValueError("invalid_websocket_policy")
+    socket_frames = plan.get("max_websocket_frames", 100)
+    socket_bytes = plan.get("max_websocket_message_bytes", 16384)
+    if (type(socket_frames) is not int or not 1 <= socket_frames <= 1000 or
+            type(socket_bytes) is not int or not 64 <= socket_bytes <= 65536):
+        raise ValueError("invalid_websocket_frame_limits")
+    if socket_policy == "bounded" and plan.get("operator_approved_websocket") is not True:
+        raise ValueError("bounded_websocket_requires_operator_approval")
     return {"base": canonical(base, base, verified), "origins": verified,
             "idp_origins": idp_origins, "session_vault": vault,
             "roles": roles, "seed_paths": seed_paths, "protected_paths": protected_paths,
             "max_pages_per_role": page_limit, "max_requests": requests,
-            "min_delay_ms": delay}
+            "min_delay_ms": delay,
+            "websocket_policy": socket_policy,
+            "max_websocket_frames": socket_frames,
+            "max_websocket_message_bytes": socket_bytes}
 
 
 @dataclass
