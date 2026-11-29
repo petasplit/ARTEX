@@ -28,8 +28,13 @@ import (
 func withWebFetch(ctx context.Context, tools []actool.CoreTool, proxy, caCert string) []actool.CoreTool {
 	scope, scoped := intercept.TargetScopeFromContext(ctx)
 	gated := scoped && scope.Enabled != nil && scope.Enabled()
+	_, _, quotaEnabled, quotaErr := networkquota.Config()
+	// Norma can retry a failed proxy request outside the recording proxy.
+	// That retry is not individually metered by the WebFetch tool wrapper.
+	// Disable the fallback while shared request quotas are configured.
+	noDirectRetry := gated || quotaEnabled || quotaErr != nil
 	webFetch := actool.NewWebFetch(actool.WebFetchConfig{Proxy: proxy, CACert: caCert, CheckRedirect: webFetchRedirectQuota,
-		DialContext: intercept.PinnedDialer("WebFetch", scoped), DisableDirectRetry: gated})
+		DialContext: intercept.PinnedDialer("WebFetch", scoped), DisableDirectRetry: noDirectRetry})
 	return append(tools[:len(tools):len(tools)], governedFetch{webFetch})
 }
 
