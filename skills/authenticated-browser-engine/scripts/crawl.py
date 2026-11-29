@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 import tempfile
 
-from model import MAX_LINKS_PER_PAGE, canonical, new_ledger, validate_plan
+from model import canonical, new_ledger, validate_plan
 from session_vault import SessionVaultError, store, restore, discard
 from sso_popup import popup_sso_login
 from progress import ProgressRecorder
@@ -230,6 +230,8 @@ def _role_routes(ledger, config: dict, plan: dict) -> list[str]:
 def run(plan: dict, progress: ProgressRecorder | None = None, *, managed: bool = False,
         checkpoint_path: Path | None = None) -> dict:
     config = validate_plan(plan)
+    timeout_ms = config["navigation_timeout_ms"]
+    cap_links = config["max_links_per_page"]
     ledger = new_ledger(config)
     try:
         quota = SharedQuota.from_env()
@@ -272,13 +274,6 @@ def run(plan: dict, progress: ProgressRecorder | None = None, *, managed: bool =
         from playwright.sync_api import sync_playwright
     except ImportError as e:
         raise RuntimeError("Playwright unavailable: install python package and Chromium") from e
-
-    timeout_ms = int(plan.get("navigation_timeout_ms", 10000))
-    if not 2000 <= timeout_ms <= 30000:
-        raise ValueError("navigation_timeout_ms must be between 2000 and 30000")
-    cap_links = int(plan.get("max_links_per_page", 20))
-    if not 1 <= cap_links <= MAX_LINKS_PER_PAGE:
-        raise ValueError("max_links_per_page outside bounds")
 
     vault_config = config["session_vault"]
     use_vault = vault_config.get("enabled") is True

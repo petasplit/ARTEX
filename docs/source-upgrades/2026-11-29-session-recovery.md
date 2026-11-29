@@ -79,3 +79,11 @@ The [22-area system review](2026-11-29-system-review.md) remains the architectur
 Startup readiness, tool/dependency diagnostics, API schemas and business workflows, SPA action graphs, causal proof validators, evidence/report linkage, context-compaction survival, provider quality measurement, OS egress verification, Windows isolation, packaged runtime testing, actual model benchmarks and PostgreSQL integration also remain open as described in the full review.
 
 This source review does not establish that every source line or every external workflow has been exhaustively validated. Further upgrade rounds and the later candidate validation phase remain necessary before the final executable.
+
+## Follow-up: progress output and plan preflight
+
+The progress recorder now writes via a private, unique temporary file in the output directory and atomically replaces the snapshot. It rejects a symlink at the output or immediate parent, and a stale predictable `.tmp` symlink cannot redirect progress data. It also rejects boolean counters, which Python otherwise treats as integers. The existing report checkpoint already used unique private temporary files; this change brings progress output into line with that behavior.
+
+Navigation timeout and link cap now pass through the same plan validator used by `--validate-only`. Strings and booleans cannot be coerced into those limits, and invalid plans fail before writing `run_started` or a resumable checkpoint. The validator also rejects a boolean delay. This preflight prevents a configuration error from being represented as an interrupted assessment.
+
+The browser-engine suite passed 95 tests after this follow-up, including output-link and stale-temporary-file cases and invalid-limit preflight. `git diff --check` passed. Cross-process checkpoint ownership, adversarial concurrent filesystem mutation, and durability under machine power loss remain open work; the changes do not claim those properties.

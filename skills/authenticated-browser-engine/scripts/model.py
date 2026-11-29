@@ -135,13 +135,19 @@ def validate_plan(plan: dict) -> dict:
     requests = plan.get("max_requests", 200)
     delay = plan.get("min_delay_ms", 250)
     recovery_limit = plan.get("max_reauth_per_role", 1)
+    timeout_ms = plan.get("navigation_timeout_ms", 10000)
+    cap_links = plan.get("max_links_per_page", 20)
+    if type(timeout_ms) is not int or not 2000 <= timeout_ms <= 30000:
+        raise ValueError("navigation_timeout_ms must be between 2000 and 30000")
+    if type(cap_links) is not int or not 1 <= cap_links <= MAX_LINKS_PER_PAGE:
+        raise ValueError("max_links_per_page outside bounds")
     if type(recovery_limit) is not int or not 0 <= recovery_limit <= 2:
         raise ValueError("max_reauth_per_role must be 0-2")
     if type(page_limit) is not int or not 1 <= page_limit <= MAX_PAGES_PER_ROLE:
         raise ValueError("max_pages_per_role outside bounds")
     if type(requests) is not int or not 1 <= requests <= MAX_REQUESTS:
         raise ValueError("max_requests outside bounds")
-    if not isinstance(delay, int) or not 100 <= delay <= 10000:
+    if type(delay) is not int or not 100 <= delay <= 10000:
         raise ValueError("min_delay_ms outside bounds")
     seed_paths = plan.get("seed_paths", [])
     protected_paths = plan.get("protected_paths", [])
@@ -183,6 +189,7 @@ def validate_plan(plan: dict) -> dict:
             "roles": roles, "seed_paths": seed_paths, "protected_paths": protected_paths,
             "max_pages_per_role": page_limit, "max_requests": requests,
             "min_delay_ms": delay, "max_reauth_per_role": recovery_limit,
+            "navigation_timeout_ms": timeout_ms, "max_links_per_page": cap_links,
             "websocket_policy": socket_policy,
             "max_websocket_frames": socket_frames,
             "max_websocket_message_bytes": socket_bytes}

@@ -27,6 +27,31 @@ class ProgressTests(unittest.TestCase):
                 r.record("member","password_exposed",requests=1,discovered=1,visited=1)
             with self.assertRaises(ValueError):
                 r.record("user@example.com","route_visited",requests=1,discovered=1,visited=1)
+            with self.assertRaises(ValueError):
+                r.record("member", "route_visited", requests=True, discovered=1, visited=1)
+
+    def test_progress_does_not_write_through_predictable_temp_or_output_link(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            private = root / "private.json"
+            private.write_text("PRIVATE_UNCHANGED", encoding="utf-8")
+            out = root / "browser-progress.json"
+            try:
+                out.symlink_to(private)
+            except OSError:
+                self.skipTest("symlink unavailable")
+            with self.assertRaises(ValueError):
+                ProgressRecorder(out).record("system", "run_started", requests=0,
+                                             discovered=0, visited=0)
+            self.assertEqual(private.read_text("utf-8"), "PRIVATE_UNCHANGED")
+            out.unlink()
+            stale = root / "browser-progress.json.tmp"
+            stale.symlink_to(private)
+            ProgressRecorder(out).record("system", "run_started", requests=0,
+                                         discovered=0, visited=0)
+            self.assertEqual(private.read_text("utf-8"), "PRIVATE_UNCHANGED")
+            self.assertTrue(stale.is_symlink())
+            self.assertEqual(json.loads(out.read_text("utf-8"))["state"], "running")
 
     def test_interrupted_is_not_finished(self):
         with tempfile.TemporaryDirectory() as d:

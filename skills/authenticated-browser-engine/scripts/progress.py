@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import os
 from pathlib import Path
 import json
+import tempfile
 
 
 STAGES = frozenset({
@@ -32,7 +33,7 @@ class ProgressRecorder:
             if role != "system":
                 raise ValueError("invalid progress role")
         for value in (requests, discovered, visited):
-            if not isinstance(value, int) or value < 0 or value > 100000:
+            if type(value) is not int or value < 0 or value > 100000:
                 raise ValueError("invalid progress counter")
         self.seq += 1
         self.events.append({
@@ -50,12 +51,18 @@ class ProgressRecorder:
             "sequence": self.seq,
             "events": list(self.events),
         }
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_name(self.path.name + ".tmp")
-        if tmp.is_symlink() or self.path.is_symlink():
+        if self.path.is_symlink() or self.path.parent.is_symlink():
             raise ValueError("refusing progress symlink")
-        fd = os.open(tmp, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(document, f, separators=(",", ":"))
-            f.write("\n")
-        os.replace(tmp, self.path)
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd, name = tempfile.mkstemp(prefix="." + self.path.name + ".",
+                                     suffix=".tmp", dir=str(self.path.parent))
+        tmp = Path(name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(document, f, separators=(",", ":"))
+                f.write("\n")
+            if self.path.is_symlink():
+                raise ValueError("refusing progress symlink")
+            os.replace(tmp, self.path)
+        finally:
+            tmp.unlink(missing_ok=True)

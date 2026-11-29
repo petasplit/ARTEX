@@ -46,6 +46,16 @@ class BrowserRunnerTests(unittest.TestCase):
             self.assertTrue(_login(page, role, ledger, "https://lab.example.test", 2000, allow_signup=False))
         page.goto.assert_called_once_with("https://lab.example.test/login", wait_until="domcontentloaded", timeout=2000)
 
+    def test_invalid_navigation_limits_rejected_during_preflight(self):
+        for key, value in (("navigation_timeout_ms", True),
+                           ("navigation_timeout_ms", "2000"),
+                           ("max_links_per_page", False),
+                           ("max_links_per_page", "20"),
+                           ("min_delay_ms", True)):
+            with self.subTest(key=key, value=value):
+                with self.assertRaises(ValueError):
+                    validate_plan({**PLAN, key: value})
+
     def test_waits_for_configured_otp_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "code.txt"
