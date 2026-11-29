@@ -46,6 +46,20 @@ def _otp_code(role: dict) -> str:
     return path.read_text(encoding="utf-8").strip()[:24]
 
 
+def _wait_for_otp(role: dict, timeout_ms: int) -> str:
+    """Wait briefly for an authorized inbox adapter to publish the code."""
+    code = _otp_code(role)
+    if code or not _secret(role, "otp_file_env"):
+        return code
+    deadline = time.monotonic() + min(timeout_ms / 1000, 45)
+    while time.monotonic() < deadline:
+        time.sleep(1)
+        code = _otp_code(role)
+        if code:
+            return code
+    return ""
+
+
 def _visible(page, selector: str, timeout_ms: int = 1200) -> bool:
     if not selector:
         return False
@@ -67,7 +81,7 @@ def _login(page, role: dict, ledger, base: str, timeout_ms: int) -> bool:
     name = role["id"]
     if isinstance(role.get("sso"), dict):
         return popup_sso_login(page, role, ledger, base, timeout_ms,
-                               _secret, _otp_code, _visible)
+                               _secret, lambda r: _wait_for_otp(r, timeout_ms), _visible)
     email = _secret(role, "username_env")
     password = _secret(role, "password_env")
     if not email or not password:
@@ -104,7 +118,7 @@ def _login(page, role: dict, ledger, base: str, timeout_ms: int) -> bool:
             return False
         if role.get("login_flow"):
             blocker = login_steps(page, role, role["login_flow"], _secret,
-                                  _otp_code, _visible, timeout_ms)
+                                  lambda r: _wait_for_otp(r, timeout_ms), _visible, timeout_ms)
             if blocker:
                 ledger.mark_session(name, "blocked", blocker)
                 return False
@@ -114,7 +128,7 @@ def _login(page, role: dict, ledger, base: str, timeout_ms: int) -> bool:
             page.locator(role["submit_selector"]).first.click(timeout=timeout_ms)
             otp_selector = role.get("otp_selector", "")
             if otp_selector and _visible(page, otp_selector, 1800):
-                code = _otp_code(role)
+                code = _wait_for_otp(role, timeout_ms)
                 if not code:
                     ledger.mark_session(name, "blocked", "otp_requires_operator")
                     return False
