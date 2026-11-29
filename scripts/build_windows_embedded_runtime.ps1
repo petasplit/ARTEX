@@ -1,4 +1,4 @@
-param([string]$Output = "bundledruntime/payload/windows-amd64.zip", [string]$PythonVersion = "3.12.10")
+param([string]$Output = "bundledruntime/payload/windows-amd64.zip", [string]$PythonVersion = "3.14.10")
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
@@ -23,10 +23,10 @@ $signature = Get-AuthenticodeSignature -LiteralPath $interpreter
 if ($signature.Status -ne 'Valid') { throw "Downloaded Python interpreter has no valid Authenticode signature" }
 
 # CPython embeddable distribution uses an isolated path file and no pip.
-$pth = Join-Path $pythonPath "python312._pth"
-@("python312.zip", ".", "Lib\site-packages", "import site") | Set-Content -LiteralPath $pth -Encoding ascii
+$pth = Join-Path $pythonPath "python314._pth"
+@("python314.zip", ".", "Lib\site-packages", "import site") | Set-Content -LiteralPath $pth -Encoding ascii
 $env:PIP_DISABLE_PIP_VERSION_CHECK = "1"
-python -m pip install --only-binary=:all: --no-compile --disable-pip-version-check --target $sitePackages "playwright==1.56.0" "cryptography==46.0.3"
+python -m pip install --only-binary=:all: --no-compile --disable-pip-version-check --target $sitePackages "playwright==1.65.2" "cryptography==50.0.2"
 if ($LASTEXITCODE -ne 0) { throw "Windows Playwright/cryptography dependency installation failed" }
 
 $env:PYTHONPATH = $sitePackages
