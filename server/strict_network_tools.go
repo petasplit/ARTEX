@@ -36,6 +36,23 @@ func strictQuotaSafeTool(name string) bool {
 	return false
 }
 
+// trustedQuotaWebFetch unwraps only ARTEX-owned usage and schema wrappers.
+// It never trusts an arbitrary third-party tool merely because it claims the
+// conventional WebFetch tool name.
+func trustedQuotaWebFetch(tool actool.CoreTool) bool {
+	for depth := 0; depth < 4 && tool != nil; depth++ {
+		if agent.IsQuotaGovernedWebFetch(tool) {
+			return true
+		}
+		if metered, ok := tool.(*meteredTool); ok {
+			tool = metered.CoreTool
+			continue
+		}
+		return false
+	}
+	return false
+}
+
 func strictQuotaWrapTools(tools []actool.CoreTool, domainReg map[string]actool.CoreTool) []actool.CoreTool {
 	if !strictQuotaEnabled() {
 		return tools
@@ -47,7 +64,7 @@ func strictQuotaWrapTools(tools []actool.CoreTool, domainReg map[string]actool.C
 		// When operator quota configuration is malformed/missing, do not
 		// permit any ostensibly network-aware tool to escape unaccounted.
 		allow := err == nil && enabled && strictQuotaSafeTool(name)
-		if name == "WebFetch" && !agent.IsQuotaGovernedWebFetch(tool) {
+		if name == "WebFetch" && !trustedQuotaWebFetch(tool) {
 			allow = false // no trusted transport by name alone
 		}
 		if _, isDomain := domainReg[name]; isDomain && err == nil && enabled {
