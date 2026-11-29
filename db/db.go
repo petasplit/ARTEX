@@ -402,12 +402,44 @@ ON CONFLICT DO NOTHING`, r.kind, r.pattern, r.note); err != nil {
 // builtinSkillVisibility maps a shipped skill's directory name → the built-in
 // agent keys that should see it by default. The skill FILES themselves live on the
 // filesystem (SkillDir, loaded by norma at runtime); DB only carries this visibility
-// binding. Skills omitted here (e.g. playwright-cli, scopesentry) ship invisible by
-// default — the user turns them on per-agent when needed. scopesentry additionally
-// declares `mcps: ScopeSentry`, which only takes effect once it's made visible and
-// that MCP is enabled/configured.
+// binding. The pentest agent sees every shipped skill by default. Its MCPs
+// still require the corresponding server to be enabled and configured.
 var builtinSkillVisibility = map[string][]string{
-	"api-recon": {"pentest", "worker"},
+	"adaptive-payload-engine":            {"pentest"},
+	"api-method-coverage":                {"pentest"},
+	"api-recon":                          {"pentest", "worker"},
+	"api-security":                       {"pentest"},
+	"authenticated-browser-engine":       {"pentest"},
+	"authenticated-route-reconciliation": {"pentest"},
+	"bbot-recon":                         {"pentest"},
+	"browser-assessment-export":          {"pentest"},
+	"client-route-provenance":            {"pentest"},
+	"codeaudit":                          {"pentest"},
+	"control-group-design":               {"pentest"},
+	"controlled-parser-mutations":        {"pentest"},
+	"coordinated-assessment-workflow":    {"pentest"},
+	"cross-tool-request-quota":           {"pentest"},
+	"edr-bypass-re":                      {"pentest"},
+	"evidence-sha-audit":                 {"pentest"},
+	"finding-reproduction-check":         {"pentest"},
+	"local-tool-harness":                 {"pentest"},
+	"multistage-parser-model":            {"pentest"},
+	"object-owner-matrix":                {"pentest"},
+	"patch-diff":                         {"pentest"},
+	"payload-feedback-learning":          {"pentest"},
+	"php2shell":                          {"pentest"},
+	"playwright-cli":                     {"pentest"},
+	"provider-auth-regression":           {"pentest"},
+	"quota-audit":                        {"pentest"},
+	"rea":                                {"pentest"},
+	"report-explanation":                 {"pentest"},
+	"role-boundary-review":               {"pentest"},
+	"scopesentry":                        {"pentest"},
+	"session-restore-check":              {"pentest"},
+	"specialist-review-suite":            {"pentest"},
+	"stable-response-comparison":         {"pentest"},
+	"stateful-login-debugging":           {"pentest"},
+	"third-party-code-review":            {"pentest"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default
