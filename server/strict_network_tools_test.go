@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/db"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -29,6 +31,7 @@ func TestStrictQuotaRefusesUnmeteredToolsWithoutExecution(t *testing.T) {
 		quotaTestTool("web_search", &called),
 		quotaTestTool("ExecuteExtraTool", &called),
 		quotaTestTool("WebFetch", &called), // fake name cannot spoof governed transport
+		quotaTestTool("run_managed_browser_plan", &called), // name alone cannot grant browser network access
 		quotaTestTool("Read", &called),
 	}
 	got := strictQuotaWrapTools(input, nil)
@@ -58,6 +61,36 @@ func TestStrictQuotaMalformedConfigFailsClosed(t *testing.T) {
 	result, err := got[0].Call(context.Background(), json.RawMessage("{}"), nil)
 	if err != nil || !result.IsError || called != 0 {
 		t.Fatal("malformed strict budget must fail closed")
+	}
+}
+
+type quotaIdentityRecorder struct{}
+
+func (quotaIdentityRecorder) InsertToolUsage(*db.ToolUsage) error { return nil }
+
+func TestStrictQuotaOnlyTrustsCompiledManagedBrowserThroughWrappers(t *testing.T) {
+	t.Setenv("ARTEX_NETWORK_QUOTA_STRICT", "1")
+	t.Setenv("ARTEX_NETWORK_QUOTA_DB", filepath.Join(t.TempDir(), "quota.sqlite"))
+	t.Setenv("ARTEX_NETWORK_QUOTA_LIMIT", "4")
+	authentic := (&Server{}).toolRunManagedBrowserPlan()
+	decorated := agent.DecorateTool(authentic, "operator-authorized browser", nil)
+	metered := meterTool(decorated, quotaIdentityRecorder{}, authentic.Name(), "worker", agent.RunInfo{})
+	if !trustedQuotaManagedBrowser(authentic) ||
+		!trustedQuotaManagedBrowser(decorated) ||
+		!trustedQuotaManagedBrowser(metered) {
+		t.Fatal("compiled managed browser identity lost through ARTEX wrappers")
+	}
+	counter := 0
+	spoof := quotaTestTool("run_managed_browser_plan", &counter)
+	if trustedQuotaManagedBrowser(spoof) {
+		t.Fatal("spoofed browser implementation was trusted")
+	}
+	selected := strictQuotaWrapTools([]actool.CoreTool{spoof, metered}, nil)
+	if _, ok := selected[0].(strictQuotaBlockedTool); !ok {
+		t.Fatal("spoofed managed browser escaped strict quota")
+	}
+	if _, ok := selected[1].(strictQuotaBlockedTool); ok {
+		t.Fatal("genuine managed browser was incorrectly denied")
 	}
 }
 
