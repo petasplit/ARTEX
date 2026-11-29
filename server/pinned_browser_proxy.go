@@ -73,8 +73,23 @@ func (p *pinnedBrowserProxy) start(ctx context.Context) (string, error) {
 	}
 	go func() { _ = p.server.Serve(ln) }()
 	go func() {
-		<-ctx.Done()
-		p.close()
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				p.close()
+				return
+			case <-ticker.C:
+				// Immediately shut down all live tunnels if the operator turns
+				// off the task's native target gate while a browser is running.
+				// Individual target pin revocations still require new-dial checks.
+				if p.scope.Enabled == nil || !p.scope.Enabled() {
+					p.close()
+					return
+				}
+			}
+		}
 	}()
 	return "http://" + ln.Addr().String(), nil
 }
