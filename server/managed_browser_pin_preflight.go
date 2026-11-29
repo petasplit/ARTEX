@@ -10,7 +10,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/Autumn-27/artex/intercept"
 )
 
 type managedBrowserPinSummary struct {
@@ -86,4 +85,3 @@ func checkManagedBrowserPins(ctx context.Context, task *Task, plan managedBrowse
 	return state, nil
 }
 
-var _ = intercept.TargetGateUnavailable
