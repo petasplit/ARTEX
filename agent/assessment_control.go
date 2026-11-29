@@ -20,10 +20,11 @@ import (
 // assessmentController is the solo agent's structured, durable work queue.
 // The record is an execution plan, not independent proof of a vulnerability.
 type assessmentController struct {
-	mu           sync.Mutex
-	path         string
-	data         assessmentState
-	capabilities []assessmentCapability
+	mu              sync.Mutex
+	path            string
+	data            assessmentState
+	capabilities    []assessmentCapability
+	recordingFailed bool // current-run capture failure; checkpoint rollback still applies
 }
 
 const maxAssessmentBytes = 8 << 20
@@ -44,6 +45,10 @@ func (c *assessmentController) indexTools(tools []actool.CoreTool) {
 }
 
 type assessmentState struct {
+	HistoryOrder     []string                     `json:"history_order,omitempty"`
+	SeenToolIDs      map[string]bool              `json:"seen_tool_id_hashes,omitempty"`
+	HistoryEvictions uint64                       `json:"history_evictions,omitempty"`
+	HistoryDropped   uint64                       `json:"history_dropped_events,omitempty"`
 	SignalVersion    int                          `json:"signal_version,omitempty"`
 	PendingSignals   map[string]map[string]uint64 `json:"pending_signals,omitempty"`
 	Mission          *assessmentMission           `json:"mission,omitempty"`
@@ -131,6 +136,7 @@ func openAssessmentController(dir string) (*assessmentController, error) {
 		if c.data.PendingSignals == nil {
 			c.data.PendingSignals = map[string]map[string]uint64{}
 		}
+		c.normalizeHistory()
 		// Earlier checkpoints did not retain interrupted-run or missing-role
 		// metadata. Recompute those issues before accepting completion credit.
 		if c.data.BrowserImport != "" && c.evidence("browser:assessment-input.json") {
@@ -214,28 +220,26 @@ func (c *assessmentController) observe(a db.Activity) (err error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if a.Kind == "tool_use" {
-		if _, exists := c.data.InputDigest[a.ToolUseID]; exists {
-			return nil
-		}
-		if len(c.data.InputDigest) >= 1000 {
-			return nil
-		}
-	} else {
-		if _, exists := c.data.Observed[a.ToolUseID]; exists {
-			return nil
-		}
-		if len(c.data.Observed) >= 1000 {
-			return nil
-		}
+	if _, exists := c.data.Observed[a.ToolUseID]; exists {
+		return nil
 	}
+	_, pendingCall := c.data.PendingSignals[a.ToolUseID]
+	seen := c.data.SeenToolIDs[assessmentToolIDHash(a.ToolUseID)]
+	if seen && (a.Kind == "tool_use" || !pendingCall) {
+		return nil
+	}
+
 	before := cloneAssessmentState(c.data)
 	defer func() {
 		if err != nil {
 			c.data = before
+			c.recordingFailed = true
 		}
 	}()
 	if a.Kind == "tool_use" {
+		if !c.admitHistory(a.ToolUseID) {
+			return c.save()
+		}
 		input := a.Detail
 		if len(input) > 1<<20 {
 			input = input[:1<<20]
@@ -248,6 +252,9 @@ func (c *assessmentController) observe(a db.Activity) (err error) {
 			}
 		}
 		c.data.PendingSignals[a.ToolUseID] = pending
+		return c.save()
+	}
+	if !pendingCall && !c.admitHistory(a.ToolUseID) {
 		return c.save()
 	}
 	pending := c.data.PendingSignals[a.ToolUseID]
@@ -495,8 +502,15 @@ func (c *assessmentController) save() error {
 	if err != nil {
 		return err
 	}
-	if len(b) > maxAssessmentBytes {
-		return fmt.Errorf("assessment checkpoint exceeds size limit")
+	pins := c.pinnedHistory()
+	for len(b) > maxAssessmentBytes {
+		if !c.evictHistory(pins) {
+			return fmt.Errorf("assessment checkpoint exceeds size limit with protected evidence")
+		}
+		b, err = json.MarshalIndent(c.data, "", "  ")
+		if err != nil {
+			return err
+		}
 	}
 	if info, err := os.Lstat(c.path); err == nil && !info.Mode().IsRegular() {
 		return fmt.Errorf("unsafe assessment state")
@@ -540,6 +554,12 @@ func assessmentText(s string) string {
 func (c *assessmentController) gaps() []string {
 	validEvidence := c.evidenceCache()
 	gaps := c.missionGaps()
+	if c.recordingFailed {
+		gaps = append(gaps, "unresolved observation persistence: a tool event could not be saved in this run")
+	}
+	if c.data.HistoryDropped > 0 {
+		gaps = append(gaps, "evidence history gap: observations were dropped at capacity")
+	}
 	for _, issue := range c.data.BrowserIssues {
 		gaps = append(gaps, "browser coverage gap: "+issue)
 	}
@@ -590,6 +610,12 @@ func (c *assessmentController) gaps() []string {
 func (c *assessmentController) resumeQueue() []assessmentResumeItem {
 	validEvidence := c.evidenceCache()
 	queue := c.missionWork()
+	if c.recordingFailed {
+		queue = append(queue, assessmentResumeItem{Priority: 0, Category: "history", Key: "persistence", Status: "blocked", NextAction: "Resolve the checkpoint write error and review the incomplete run before resuming from the last durable checkpoint.", Blocker: "tool event persistence failed during this run"})
+	}
+	if c.data.HistoryDropped > 0 {
+		queue = append(queue, assessmentResumeItem{Priority: 0, Category: "history", Key: "capacity", Status: "blocked", NextAction: "Preserve the checkpoint and report a partial outcome. Review evidence retention before continuing in a new scoped assessment.", Blocker: "history capacity prevented observation capture"})
+	}
 	add := func(priority int, category, key, status, next, blocker string) {
 		if next == "" {
 			switch status {
@@ -684,7 +710,7 @@ func (c *assessmentController) tool() actool.CoreTool {
 			"require_browser": map[string]any{"type": "boolean"},
 			"requirements":    map[string]any{"type": "array", "maxItems": 250, "items": map[string]any{"type": "object", "properties": map[string]any{"role": map[string]any{"type": "string"}, "method": map[string]any{"type": "string"}, "surface": map[string]any{"type": "string"}, "risk": map[string]any{"type": "string"}}, "required": []string{"role", "method", "surface", "risk"}}},
 			"key":             map[string]any{"type": "string"}, "status": map[string]any{"type": "string"}, "description": map[string]any{"type": "string"},
-			"offset": map[string]any{"type": "integer", "minimum": 0}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}, "category": map[string]any{"type": "string", "enum": []string{"scope", "coverage", "hypothesis", "finding", "specialist", "browser", "mission"}},
+			"offset": map[string]any{"type": "integer", "minimum": 0}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}, "category": map[string]any{"type": "string", "enum": []string{"scope", "coverage", "hypothesis", "finding", "specialist", "browser", "mission", "history"}},
 			"query": map[string]any{"type": "string", "description": "tool capability to find"},
 			"role":  map[string]any{"type": "string", "description": "account role, or anonymous"}, "method": map[string]any{"type": "string", "description": "HTTP method, or BROWSER for navigation"}, "surface": map[string]any{"type": "string", "description": "exact scoped route or feature"}, "risk": map[string]any{"type": "string", "description": "test family, or auth for login coverage"},
 			"evidence": map[string]any{"type": "string"}, "expected": map[string]any{"type": "string"}, "marker": map[string]any{"type": "string", "description": "Exact 4-80 character test marker declared before sending requests; controller checks evidence and recheck contain it and negative control does not"}, "observation": map[string]any{"type": "string"}, "next_action": map[string]any{"type": "string"}, "blocker": map[string]any{"type": "string"},
@@ -739,7 +765,7 @@ func (c *assessmentController) tool() actool.CoreTool {
 				if queueCount > 100 {
 					queue = queue[:100]
 				}
-				b, _ := json.Marshal(map[string]any{"stage": c.data.Stage, "outcome": c.data.Outcome, "scope": c.data.Scope, "mission": c.data.Mission, "coverage_status": counts, "hypotheses": len(c.data.Hypotheses), "specialists": len(c.data.Specialists), "findings": len(c.data.Findings), "gaps": gaps, "resume_queue_total": queueCount, "resume_queue": queue, "recent_tool_result_ids": recent})
+				b, _ := json.Marshal(map[string]any{"stage": c.data.Stage, "outcome": c.data.Outcome, "scope": c.data.Scope, "mission": c.data.Mission, "history": c.historySummary(), "coverage_status": counts, "hypotheses": len(c.data.Hypotheses), "specialists": len(c.data.Specialists), "findings": len(c.data.Findings), "gaps": gaps, "resume_queue_total": queueCount, "resume_queue": queue, "recent_tool_result_ids": recent})
 				return actool.Text(string(b)), nil
 			}
 			if q.Action == "resume" {
@@ -786,11 +812,41 @@ func (c *assessmentController) tool() actool.CoreTool {
 				if q.Key != "" {
 					signals = c.data.HypothesisSignal[assessmentText(q.Key)]
 				}
-				for i := len(c.data.ObservedOrder) - 1; i >= 0 && len(matches) < 24; i-- {
-					id := c.data.ObservedOrder[i]
+				ids := []string{}
+				prefer := func(ref string) {
+					if strings.HasPrefix(ref, "tool:") {
+						ids = append(ids, strings.TrimPrefix(ref, "tool:"))
+					}
+				}
+				key := assessmentText(q.Key)
+				if key != "" {
+					prefer(c.data.Hypotheses[key].Evidence)
+					prefer(c.data.Coverage[key].Evidence)
+					prefer(c.data.Specialists[key].Evidence)
+					f := c.data.Findings[key]
+					prefer(f.Evidence)
+					prefer(f.Control)
+					prefer(f.Recheck)
+				}
+				for i := len(c.data.ObservedOrder) - 1; i >= 0; i-- {
+					ids = append(ids, c.data.ObservedOrder[i])
+				}
+				seen := map[string]bool{}
+				pins := c.pinnedHistory()
+				for _, id := range ids {
+					if len(matches) >= 24 {
+						break
+					}
+					if seen[id] {
+						continue
+					}
+					seen[id] = true
 					name := c.data.Observed[id]
+					if name == "" {
+						continue
+					}
 					if q.Query == "" || strings.Contains(strings.ToLower(name), strings.ToLower(q.Query)) {
-						entry := map[string]any{"ref": "tool:" + id, "tool": name}
+						entry := map[string]any{"ref": "tool:" + id, "tool": name, "pinned": pins[id]}
 						if signals != nil {
 							matched, exists := signals[id]
 							if exists {
@@ -847,6 +903,10 @@ func (c *assessmentController) tool() actool.CoreTool {
 					c.data.SpecialistImport = ""
 					c.data.Observed = map[string]string{}
 					c.data.ObservedOrder = nil
+					c.data.HistoryOrder = nil
+					c.data.SeenToolIDs = map[string]bool{}
+					c.data.HistoryEvictions = 0
+					c.data.HistoryDropped = 0
 					c.data.ObservedDigest = map[string]string{}
 					c.data.InputDigest = map[string]string{}
 					c.data.HypothesisSignal = map[string]map[string]bool{}
