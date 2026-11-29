@@ -73,8 +73,19 @@ type governedFetch struct {
 // third-party MCP/custom tool named "WebFetch" is not a trusted transport and
 // must not be admitted under strict task-level quota mode by name alone.
 func IsQuotaGovernedWebFetch(tool actool.CoreTool) bool {
-	_, ok := tool.(governedFetch)
-	return ok
+	for depth := 0; depth < 4 && tool != nil; depth++ {
+		switch wrapped := tool.(type) {
+		case governedFetch:
+			return true
+		case *overriddenTool:
+			// ARTEX's DB schema/description decorator wraps the original
+			// transport without changing its network behavior.
+			tool = wrapped.CoreTool
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 func (f governedFetch) Call(ctx context.Context, input json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
