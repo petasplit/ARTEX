@@ -1,4 +1,5 @@
 import importlib.util
+import hashlib
 import json
 import subprocess
 import sys
@@ -63,6 +64,26 @@ class ProviderContractTests(unittest.TestCase):
             summary = json.loads(output.read_text())
             self.assertFalse(summary["live_authenticated"])
             self.assertIn("contract_sha256", summary)
+
+    def test_staging_execution_needs_independent_contract_and_scope_approval(self):
+        raw = json.dumps(contract("keycloak"), sort_keys=True).encode("utf-8")
+        metadata = module.check_contract(json.loads(raw))
+        valid = {
+            "ARTEX_PROVIDER_CONTRACT_SHA256": hashlib.sha256(raw).hexdigest(),
+            "ARTEX_PROVIDER_STAGING_ORIGINS": "https://app.lab.example.test",
+        }
+        module.authorize_staging_execution(raw, metadata, valid)
+        for name, altered in (
+            ("missing_digest", {**valid, "ARTEX_PROVIDER_CONTRACT_SHA256": ""}),
+            ("modified_contract", {**valid,
+                "ARTEX_PROVIDER_CONTRACT_SHA256": hashlib.sha256(b"other").hexdigest()}),
+            ("unauthorized_origin", {**valid,
+                "ARTEX_PROVIDER_STAGING_ORIGINS": "https://other.example.test"}),
+            ("wildcard_origin", {**valid,
+                "ARTEX_PROVIDER_STAGING_ORIGINS": "*.lab.example.test"}),
+        ):
+            with self.subTest(case=name), self.assertRaises(ValueError):
+                module.authorize_staging_execution(raw, metadata, altered)
 
 
 if __name__ == "__main__":
