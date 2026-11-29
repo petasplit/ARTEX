@@ -104,6 +104,15 @@ func chatSystem(agentKey, dataDir, workDir string) string {
 	if isOrchestrationChatAgent(agentKey) {
 		return body
 	}
+	if agentKey == "pentest" {
+		body += `
+Authenticated assessment workflow:
+- Treat registration, login, OTP and protected pages as part of the target surface when the operator has provided test accounts and approved origins. Track discovered routes separately from routes actually visited under an authenticated role.
+- Inspect the available tools and skills at each stage. Select those relevant to the current task and use their outputs to decide the next action. Do not conclude coverage while protected routes remain unvisited or a login is blocked.
+- If an authorized test OTP is available through the configured environment variable or inbox adapter file, wait for it and enter it into the declared form. Verify the authenticated page marker before moving on. If the code cannot be obtained, record the blocker and ask the operator for the code rather than silently switching to easier unauthenticated routes.
+- Maintain a short hypothesis, expected signal, observation and next-action record for each promising path. Distinguish an unavailable prerequisite from a negative test result. Review unsuccessful attempts against the original goal before declaring the assessment finished.
+`
+	}
 	return body + chatWorkDirSpec(workDir) + noiseProfileBlock()
 }
 
