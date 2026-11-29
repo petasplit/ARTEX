@@ -27,6 +27,7 @@ func TestAssessmentControllerGatesAndRecovery(t *testing.T) {
 	}
 	call(`{"action":"advance"}`, true)
 	call(`{"action":"scope","evidence":"approved-scope-1"}`, false)
+	call(`{"action":"mission","roles":["member"],"requirements":[{"role":"member","method":"GET","surface":"/profile","risk":"idor"}]}`, false)
 	call(`{"action":"advance"}`, false)
 	call(`{"action":"advance"}`, true)
 	call(`{"action":"coverage","role":"member","method":"GET","surface":"/profile","risk":"idor","status":"discovered"}`, false)

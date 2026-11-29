@@ -166,6 +166,7 @@ func TestAssessmentIntegrityReopensCompletedWork(t *testing.T) {
 	c := assessmentFixture(t)
 	assessmentCall(t, c, assessmentFindingCall(), false)
 	assessmentCall(t, c, map[string]any{"action": "scope", "evidence": "approved-scope"}, false)
+	assessmentCall(t, c, map[string]any{"action": "mission", "roles": []string{"member"}, "requirements": []assessmentRequirement{{Role: "member", Method: "GET", Surface: "/profile", Risk: "auth"}}}, false)
 	assessmentCall(t, c, map[string]any{"action": "coverage", "role": "member", "method": "GET", "surface": "/profile", "risk": "auth", "status": "verified", "evidence": "tool:test"}, false)
 	// This test exercises report lifecycle rather than replaying stage transitions.
 	c.data.Stage = "report"

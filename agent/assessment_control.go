@@ -46,6 +46,7 @@ func (c *assessmentController) indexTools(tools []actool.CoreTool) {
 type assessmentState struct {
 	SignalVersion    int                          `json:"signal_version,omitempty"`
 	PendingSignals   map[string]map[string]uint64 `json:"pending_signals,omitempty"`
+	Mission          *assessmentMission           `json:"mission,omitempty"`
 	Schema           int                          `json:"schema"`
 	Stage            string                       `json:"stage"`
 	Outcome          string                       `json:"outcome"`
@@ -186,6 +187,17 @@ func openAssessmentController(dir string) (*assessmentController, error) {
 			}
 			if err := c.save(); err != nil {
 				return nil, err
+			}
+		}
+		if c.data.Outcome != "running" {
+			for _, gap := range c.missionGaps() {
+				if assessmentBlockingGap(gap) {
+					c.data.Outcome = "running"
+					if err := c.save(); err != nil {
+						return nil, err
+					}
+					break
+				}
 			}
 		}
 	} else if !os.IsNotExist(err) {
@@ -527,7 +539,7 @@ func assessmentText(s string) string {
 
 func (c *assessmentController) gaps() []string {
 	validEvidence := c.evidenceCache()
-	var gaps []string
+	gaps := c.missionGaps()
 	for _, issue := range c.data.BrowserIssues {
 		gaps = append(gaps, "browser coverage gap: "+issue)
 	}
@@ -577,7 +589,7 @@ func (c *assessmentController) gaps() []string {
 // work so a later turn can continue without rebuilding its own checklist.
 func (c *assessmentController) resumeQueue() []assessmentResumeItem {
 	validEvidence := c.evidenceCache()
-	queue := []assessmentResumeItem{}
+	queue := c.missionWork()
 	add := func(priority int, category, key, status, next, blocker string) {
 		if next == "" {
 			switch status {
@@ -667,9 +679,12 @@ func (c *assessmentController) tool() actool.CoreTool {
 		Name:        "assessment_control",
 		Description: "Read or update the durable pentest stage, role/route/method coverage, test hypotheses, specialist handoffs and independently checked findings. Call snapshot at start and before reporting. Tool calls alone are not evidence.",
 		Schema: map[string]any{"type": "object", "properties": map[string]any{
-			"action": map[string]any{"type": "string", "enum": []string{"snapshot", "resume", "tools", "evidence", "import_browser", "review", "scope", "coverage", "hypothesis", "specialist", "finding", "advance", "finish"}},
-			"key":    map[string]any{"type": "string"}, "status": map[string]any{"type": "string"}, "description": map[string]any{"type": "string"},
-			"offset": map[string]any{"type": "integer", "minimum": 0}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}, "category": map[string]any{"type": "string", "enum": []string{"scope", "coverage", "hypothesis", "finding", "specialist", "browser"}},
+			"action":          map[string]any{"type": "string", "enum": []string{"snapshot", "resume", "tools", "evidence", "import_browser", "review", "scope", "mission", "coverage", "hypothesis", "specialist", "finding", "advance", "finish"}},
+			"roles":           map[string]any{"type": "array", "maxItems": 6, "items": map[string]any{"type": "string"}},
+			"require_browser": map[string]any{"type": "boolean"},
+			"requirements":    map[string]any{"type": "array", "maxItems": 250, "items": map[string]any{"type": "object", "properties": map[string]any{"role": map[string]any{"type": "string"}, "method": map[string]any{"type": "string"}, "surface": map[string]any{"type": "string"}, "risk": map[string]any{"type": "string"}}, "required": []string{"role", "method", "surface", "risk"}}},
+			"key":             map[string]any{"type": "string"}, "status": map[string]any{"type": "string"}, "description": map[string]any{"type": "string"},
+			"offset": map[string]any{"type": "integer", "minimum": 0}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}, "category": map[string]any{"type": "string", "enum": []string{"scope", "coverage", "hypothesis", "finding", "specialist", "browser", "mission"}},
 			"query": map[string]any{"type": "string", "description": "tool capability to find"},
 			"role":  map[string]any{"type": "string", "description": "account role, or anonymous"}, "method": map[string]any{"type": "string", "description": "HTTP method, or BROWSER for navigation"}, "surface": map[string]any{"type": "string", "description": "exact scoped route or feature"}, "risk": map[string]any{"type": "string", "description": "test family, or auth for login coverage"},
 			"evidence": map[string]any{"type": "string"}, "expected": map[string]any{"type": "string"}, "marker": map[string]any{"type": "string", "description": "Exact 4-80 character test marker declared before sending requests; controller checks evidence and recheck contain it and negative control does not"}, "observation": map[string]any{"type": "string"}, "next_action": map[string]any{"type": "string"}, "blocker": map[string]any{"type": "string"},
@@ -677,26 +692,29 @@ func (c *assessmentController) tool() actool.CoreTool {
 		}, "required": []string{"action"}},
 		Run: func(ctx context.Context, in json.RawMessage, _ *actool.ToolContext) (actool.Result, error) {
 			var q struct {
-				Action      string `json:"action"`
-				Offset      int    `json:"offset"`
-				Limit       int    `json:"limit"`
-				Category    string `json:"category"`
-				Key         string `json:"key"`
-				Status      string `json:"status"`
-				Role        string `json:"role"`
-				Method      string `json:"method"`
-				Surface     string `json:"surface"`
-				Risk        string `json:"risk"`
-				Query       string `json:"query"`
-				Description string `json:"description"`
-				Evidence    string `json:"evidence"`
-				Expected    string `json:"expected"`
-				Marker      string `json:"marker"`
-				Observation string `json:"observation"`
-				NextAction  string `json:"next_action"`
-				Blocker     string `json:"blocker"`
-				Control     string `json:"control"`
-				Recheck     string `json:"recheck"`
+				Roles          []string                `json:"roles"`
+				Requirements   []assessmentRequirement `json:"requirements"`
+				RequireBrowser bool                    `json:"require_browser"`
+				Action         string                  `json:"action"`
+				Offset         int                     `json:"offset"`
+				Limit          int                     `json:"limit"`
+				Category       string                  `json:"category"`
+				Key            string                  `json:"key"`
+				Status         string                  `json:"status"`
+				Role           string                  `json:"role"`
+				Method         string                  `json:"method"`
+				Surface        string                  `json:"surface"`
+				Risk           string                  `json:"risk"`
+				Query          string                  `json:"query"`
+				Description    string                  `json:"description"`
+				Evidence       string                  `json:"evidence"`
+				Expected       string                  `json:"expected"`
+				Marker         string                  `json:"marker"`
+				Observation    string                  `json:"observation"`
+				NextAction     string                  `json:"next_action"`
+				Blocker        string                  `json:"blocker"`
+				Control        string                  `json:"control"`
+				Recheck        string                  `json:"recheck"`
 			}
 			if err := json.Unmarshal(in, &q); err != nil {
 				return actool.Errorf(err.Error()), nil
@@ -721,7 +739,7 @@ func (c *assessmentController) tool() actool.CoreTool {
 				if queueCount > 100 {
 					queue = queue[:100]
 				}
-				b, _ := json.Marshal(map[string]any{"stage": c.data.Stage, "outcome": c.data.Outcome, "scope": c.data.Scope, "coverage_status": counts, "hypotheses": len(c.data.Hypotheses), "specialists": len(c.data.Specialists), "findings": len(c.data.Findings), "gaps": gaps, "resume_queue_total": queueCount, "resume_queue": queue, "recent_tool_result_ids": recent})
+				b, _ := json.Marshal(map[string]any{"stage": c.data.Stage, "outcome": c.data.Outcome, "scope": c.data.Scope, "mission": c.data.Mission, "coverage_status": counts, "hypotheses": len(c.data.Hypotheses), "specialists": len(c.data.Specialists), "findings": len(c.data.Findings), "gaps": gaps, "resume_queue_total": queueCount, "resume_queue": queue, "recent_tool_result_ids": recent})
 				return actool.Text(string(b)), nil
 			}
 			if q.Action == "resume" {
@@ -809,12 +827,17 @@ func (c *assessmentController) tool() actool.CoreTool {
 				if err := c.runOfflineReview(ctx); err != nil {
 					return actool.Errorf(err.Error()), nil
 				}
+			case "mission":
+				if err := c.mergeMission(q.Roles, q.Requirements, q.RequireBrowser); err != nil {
+					return actool.Errorf(err.Error()), nil
+				}
 			case "scope":
 				newScope := strings.TrimSpace(q.Evidence)
 				if newScope == "" || len(newScope) > 400 {
 					return actool.Errorf("scope requires a nonempty approved scope reference of at most 400 bytes"), nil
 				}
 				if c.data.Scope != "" && c.data.Scope != newScope {
+					c.data.Mission = nil
 					c.data.Coverage = map[string]assessmentItem{}
 					c.data.Hypotheses = map[string]assessmentItem{}
 					c.data.Specialists = map[string]assessmentItem{}
@@ -941,17 +964,16 @@ func (c *assessmentController) tool() actool.CoreTool {
 					return actool.Errorf("record discovered surfaces before authentication"), nil
 				}
 				if c.data.Stage == "auth" {
-					auth := false
-					for _, v := range c.data.Coverage {
-						if v.Risk == "auth" && (v.Status == "verified" || v.Status == "blocked") {
-							auth = true
-							break
+					if c.data.Mission == nil {
+						return actool.Errorf("declare mission roles before testing"), nil
+					}
+					for _, work := range c.missionWork() {
+						if strings.HasPrefix(work.Key, "role:") && work.Status != "blocked" {
+							return actool.Errorf("record verified or explicitly blocked authentication for every required role before testing"), nil
 						}
 					}
-					if !auth {
-						return actool.Errorf("record verified or blocked test-account authentication before testing"), nil
-					}
 				}
+
 				if c.data.Stage == "test" && len(c.data.Hypotheses) == 0 {
 					return actool.Errorf("record at least one test hypothesis and its expected signal"), nil
 				}

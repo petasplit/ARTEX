@@ -13,6 +13,12 @@ const assessmentSignalVersion = 2
 // failed checkpoint write must not leave different in-memory and on-disk plans.
 func cloneAssessmentState(state assessmentState) assessmentState {
 	copy := state
+	if state.Mission != nil {
+		mission := *state.Mission
+		mission.Roles = slices.Clone(state.Mission.Roles)
+		mission.Requirements = slices.Clone(state.Mission.Requirements)
+		copy.Mission = &mission
+	}
 	copy.Coverage = maps.Clone(state.Coverage)
 	copy.Hypotheses = maps.Clone(state.Hypotheses)
 	copy.Specialists = maps.Clone(state.Specialists)
