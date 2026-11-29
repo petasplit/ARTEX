@@ -136,10 +136,10 @@ func (p *pinnedBrowserProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	upstream := &http.Transport{
-		Proxy:              nil,
-		DialContext:        intercept.PinnedDialer("run_managed_browser_plan", true),
-		DisableKeepAlives:  true,
-		ForceAttemptHTTP2:  false,
+		Proxy:             nil,
+		DialContext:       intercept.PinnedDialer("run_managed_browser_plan", true),
+		DisableKeepAlives: true,
+		ForceAttemptHTTP2: false,
 	}
 	defer upstream.CloseIdleConnections()
 	request := r.Clone(ctx)
