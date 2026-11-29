@@ -53,6 +53,11 @@ func trustedQuotaWebFetch(tool actool.CoreTool) bool {
 	return false
 }
 
+func trustedQuotaManagedBrowser(tool actool.CoreTool) bool {
+	verified, ok := tool.(interface{ QuotaManagedBrowserIdentity() bool })
+	return ok && verified.QuotaManagedBrowserIdentity()
+}
+
 func strictQuotaWrapTools(tools []actool.CoreTool, domainReg map[string]actool.CoreTool) []actool.CoreTool {
 	if !strictQuotaEnabled() {
 		return tools
@@ -66,6 +71,9 @@ func strictQuotaWrapTools(tools []actool.CoreTool, domainReg map[string]actool.C
 		allow := err == nil && enabled && strictQuotaSafeTool(name)
 		if name == "WebFetch" && !trustedQuotaWebFetch(tool) {
 			allow = false // no trusted transport by name alone
+		}
+		if name == "run_managed_browser_plan" && !trustedQuotaManagedBrowser(tool) {
+			allow = false // no worker-defined browser clone by name alone
 		}
 		if _, isDomain := domainReg[name]; isDomain && err == nil && enabled {
 			// Domain registry tools only operate on ARTEX's local asset/
