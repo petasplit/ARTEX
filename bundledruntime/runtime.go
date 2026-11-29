@@ -1,0 +1,193 @@
+// Package bundledruntime extracts a verified, optional Windows runtime that
+// is embedded in a self-contained ARTEX executable. Standard builds contain
+// no Python, Playwright, Chromium or skills payload and behave as before.
+package bundledruntime
+
+import (
+	"archive/zip"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+type Paths struct {
+	Root        string
+	Python      string
+	Skills      string
+	BrowserRoot string
+}
+
+const (
+	maxFiles       = 40000
+	maxArchiveSize = 2 << 30
+	maxTotalSize   = 4 << 30
+)
+
+func Present() bool { return len(payload()) > 0 }
+
+// Ensure installs the complete runtime into a versioned, per-user cache.
+// The payload is not unpacked into an agent-writable intent workspace.
+// A failed or partially unpacked payload never falls back to ambient Python.
+func Ensure() (Paths, error) {
+	data := payload()
+	if len(data) == 0 {
+		return Paths{}, nil
+	}
+	if runtime.GOOS != "windows" {
+		return Paths{}, errors.New("embedded Windows runtime on non-Windows OS")
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return Paths{}, err
+	}
+	sum := sha256.Sum256(data)
+	digest := hex.EncodeToString(sum[:])
+	parent := filepath.Join(cache, "ARTEX", "bundled-runtime")
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return Paths{}, err
+	}
+	root := filepath.Join(parent, digest[:24])
+	paths := runtimePaths(root)
+	if bundleInstalled(root, digest) {
+		if err := verifyRuntimeFiles(paths); err != nil {
+			return Paths{}, err
+		}
+		return paths, nil
+	}
+	if _, err := os.Stat(root); err == nil {
+		return Paths{}, errors.New("incomplete or modified bundled runtime cache; manual review required")
+	} else if !os.IsNotExist(err) {
+		return Paths{}, err
+	}
+	staging, err := os.MkdirTemp(parent, ".artex-runtime-*")
+	if err != nil {
+		return Paths{}, err
+	}
+	defer os.RemoveAll(staging)
+	if err = extract(data, staging); err != nil {
+		return Paths{}, err
+	}
+	if err = verifyRuntimeFiles(runtimePaths(staging)); err != nil {
+		return Paths{}, err
+	}
+	if err = os.WriteFile(filepath.Join(staging, ".bundle-sha256"), []byte(digest+"\n"), 0o600); err != nil {
+		return Paths{}, err
+	}
+	if err = os.Rename(staging, root); err != nil {
+		// Another ARTEX instance may have extracted the same signed payload.
+		if !bundleInstalled(root, digest) {
+			return Paths{}, fmt.Errorf("bundled runtime install failed: %w", err)
+		}
+	}
+	if err = verifyRuntimeFiles(paths); err != nil {
+		return Paths{}, err
+	}
+	return paths, nil
+}
+
+func runtimePaths(root string) Paths {
+	return Paths{
+		Root:        root,
+		Python:      filepath.Join(root, "python", "python.exe"),
+		Skills:      filepath.Join(root, "skills"),
+		BrowserRoot: filepath.Join(root, "browsers"),
+	}
+}
+
+func bundleInstalled(root, digest string) bool {
+	st, err := os.Lstat(root)
+	if err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	marker := filepath.Join(root, ".bundle-sha256")
+	fi, err := os.Lstat(marker)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > 100 {
+		return false
+	}
+	data, err := os.ReadFile(marker)
+	return err == nil && string(data) == digest+"\n"
+}
+
+func verifyRuntimeFiles(paths Paths) error {
+	for _, file := range []string{
+		paths.Python,
+		filepath.Join(paths.Skills, "authenticated-browser-engine", "scripts", "crawl.py"),
+		filepath.Join(paths.Skills, "specialist-review-suite", "scripts", "pipeline.py"),
+	} {
+		st, err := os.Lstat(file)
+		if err != nil || !st.Mode().IsRegular() || st.Mode()&os.ModeSymlink != 0 {
+			return errors.New("bundled runtime is missing a required executable or skill")
+		}
+	}
+	stat, err := os.Lstat(paths.BrowserRoot)
+	if err != nil || !stat.IsDir() || stat.Mode()&os.ModeSymlink != 0 {
+		return errors.New("bundled Playwright Chromium directory missing")
+	}
+	return nil
+}
+
+func extract(data []byte, root string) error {
+	if len(data) > maxArchiveSize {
+		return errors.New("embedded archive exceeds size limit")
+	}
+	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return err
+	}
+	if len(z.File) > maxFiles {
+		return errors.New("embedded archive has too many files")
+	}
+	var total uint64
+	for _, f := range z.File {
+		name := f.Name
+		clean := path.Clean(name)
+		if name == "" || strings.HasPrefix(name, "/") || strings.Contains(name, "\\") ||
+			strings.Contains(name, ":") || clean == "." || clean == ".." ||
+			strings.HasPrefix(clean, "../") || clean != strings.TrimSuffix(name, "/") ||
+			strings.HasPrefix(name, ".") {
+			return fmt.Errorf("unsafe embedded runtime entry")
+		}
+		mode := f.Mode()
+		if mode&os.ModeSymlink != 0 || (!mode.IsRegular() && !f.FileInfo().IsDir()) {
+			return errors.New("embedded runtime contains a nonregular file")
+		}
+		total += f.UncompressedSize64
+		if total > maxTotalSize {
+			return errors.New("embedded runtime expands beyond size limit")
+		}
+		destination := filepath.Join(root, filepath.FromSlash(clean))
+		if f.FileInfo().IsDir() {
+			if err := os.MkdirAll(destination, 0o700); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(destination), 0o700); err != nil {
+			return err
+		}
+		stream, err := f.Open()
+		if err != nil {
+			return err
+		}
+		dst, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			_ = stream.Close()
+			return err
+		}
+		n, copyErr := io.CopyN(dst, stream, int64(f.UncompressedSize64)+1)
+		closeErr := dst.Close()
+		_ = stream.Close()
+		if copyErr != io.EOF || uint64(n) != f.UncompressedSize64 || closeErr != nil {
+			return errors.New("embedded runtime file failed size or integrity check")
+		}
+	}
+	return nil
+}
