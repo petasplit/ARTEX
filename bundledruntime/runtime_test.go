@@ -35,6 +35,7 @@ func TestEmbeddedRuntimeZipSafeExtraction(t *testing.T) {
 		"node/node.exe":                                        "node",
 		"bin/playwright-mcp.cmd":                               "launcher",
 		"mcp/node_modules/@playwright/mcp/cli.js":              "cli",
+		"mcp/node_modules/@playwright/mcp/lib/server.js":       "module",
 		"skills/authenticated-browser-engine/scripts/crawl.py": "browser",
 		"skills/specialist-review-suite/scripts/pipeline.py":   "review",
 		"browsers/chromium-42/chrome-win64/chrome.exe":         "chrome",
@@ -54,6 +55,19 @@ func TestEmbeddedRuntimeZipSafeExtraction(t *testing.T) {
 	}
 	if err := verifyCriticalBytes(valid, root); err == nil {
 		t.Fatal("modified Python import path passed embedded archive verification")
+	}
+	// Restore the pinned config, then mutate a transitive Node dependency.
+	// The entire embedded runtime must be checked, not only its CLI.
+	if err := os.WriteFile(filepath.Join(root, "python", "python314._pth"),
+		[]byte("python314.zip"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mod := filepath.Join(root, "mcp", "node_modules", "@playwright", "mcp", "lib", "server.js")
+	if err := os.WriteFile(mod, []byte("modified"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyCriticalBytes(valid, root); err == nil {
+		t.Fatal("modified transitive Node dependency passed embedded archive verification")
 	}
 	if st, err := os.Lstat(filepath.Join(root, "python", "python.exe")); err != nil || !st.Mode().IsRegular() {
 		t.Fatal("runtime was not extracted")
