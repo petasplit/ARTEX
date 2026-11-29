@@ -69,6 +69,14 @@ type governedFetch struct {
 	actool.CoreTool
 }
 
+// IsQuotaGovernedWebFetch identifies the ARTEX-owned WebFetch wrapper. A
+// third-party MCP/custom tool named "WebFetch" is not a trusted transport and
+// must not be admitted under strict task-level quota mode by name alone.
+func IsQuotaGovernedWebFetch(tool actool.CoreTool) bool {
+	_, ok := tool.(governedFetch)
+	return ok
+}
+
 func (f governedFetch) Call(ctx context.Context, input json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
 	var in struct {
 		URL string `json:"url"`
