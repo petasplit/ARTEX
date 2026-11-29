@@ -124,6 +124,7 @@ func Verify(paths Paths) error {
 		"    b.close()\n"
 	command := exec.CommandContext(ctx, paths.Python, "-c", probe)
 	command.Env = append(os.Environ(), "PYTHONNOUSERSITE=1",
+		"PYTHONDONTWRITEBYTECODE=1",
 		"PLAYWRIGHT_BROWSERS_PATH="+paths.BrowserRoot)
 	if err := command.Run(); err != nil {
 		return errors.New("embedded Python/Playwright could not launch Chromium")
