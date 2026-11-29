@@ -51,6 +51,7 @@ jobs:
           go test ./agent -run 'Test(AdaptiveTestingGuide|OfflineSpecialistReview|SpecialistReviewRequiresOptIn|ExplicitAuthenticatedCoverageGoal|BrowserCheckpointComplete|AuthenticatedCoverageGoalGate|OfflineBrowserProgressSummaries|OfflineBrowserProgressMalformedIgnored|OfflineNativeBrowserSummary|OfflineNativeBrowserUnknownStatusIgnored)$' -count=1
           go test ./server -run 'Test(NativeBrowser|ReadBrowserCoverage|ManagedBrowser)' -count=1
           go test ./networkquota -count=1
+          go test ./egress -count=1
       - name: Frontend static export
         working-directory: web
         run: |
