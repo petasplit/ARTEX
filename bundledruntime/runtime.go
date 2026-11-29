@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -91,6 +92,26 @@ func Ensure() (Paths, error) {
 		return Paths{}, err
 	}
 	return paths, nil
+}
+
+// Verify checks real embedded interpreter imports. It is used by the
+// Windows self-contained CI smoke and the optional operator CLI check.
+func Verify(paths Paths) error {
+	if err := verifyRuntimeFiles(paths); err != nil {
+		return err
+	}
+	command := exec.Command(paths.Python, "-c",
+		"import playwright, cryptography; import playwright.sync_api")
+	command.Env = append(os.Environ(), "PYTHONNOUSERSITE=1",
+		"PLAYWRIGHT_BROWSERS_PATH="+paths.BrowserRoot)
+	if err := command.Run(); err != nil {
+		return errors.New("embedded Python dependencies could not be imported")
+	}
+	entries, err := filepath.Glob(filepath.Join(paths.BrowserRoot, "chromium-*", "chrome-win64", "chrome.exe"))
+	if err != nil || len(entries) == 0 {
+		return errors.New("embedded Chromium executable is missing")
+	}
+	return nil
 }
 
 func runtimePaths(root string) Paths {
