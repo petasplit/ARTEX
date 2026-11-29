@@ -27,7 +27,7 @@ func isSharedBrowserMCP(m *db.MCPServer) bool {
 		return false
 	}
 	line := m.Command + " " + strings.Join(jsonStrSlice(m.Args), " ")
-	return strings.Contains(line, "playwright-mcp") || strings.Contains(line, "@playwright/mcp") || isBundledPlaywrightMCPClient(m.Command, jsonStrSlice(m.Args)) || isBundledPlaywrightMCPClient(m.Command, jsonStrSlice(m.Args))
+	return strings.Contains(line, "playwright-mcp") || strings.Contains(line, "@playwright/mcp") || isBundledPlaywrightMCPClient(m.Command, jsonStrSlice(m.Args))
 }
 
 // isPlaywrightMCPClient recognizes browser-driving MCP processes even when
@@ -40,7 +40,7 @@ func isPlaywrightMCPClient(m *db.MCPServer) bool {
 		return false
 	}
 	line := strings.ToLower(m.Command + " " + strings.Join(jsonStrSlice(m.Args), " "))
-	return strings.Contains(line, "playwright-mcp") || strings.Contains(line, "@playwright/mcp")
+	return strings.Contains(line, "playwright-mcp") || strings.Contains(line, "@playwright/mcp") || isBundledPlaywrightMCPClient(m.Command, jsonStrSlice(m.Args))
 }
 
 func denyUnaccountedPlaywrightMCP(m *db.MCPServer, tracker *nativeBrowserTracker, shared bool) bool {
