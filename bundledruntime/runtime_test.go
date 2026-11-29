@@ -69,6 +69,19 @@ func TestEmbeddedRuntimeZipSafeExtraction(t *testing.T) {
 	if err := verifyCriticalBytes(valid, root); err == nil {
 		t.Fatal("modified transitive Node dependency passed embedded archive verification")
 	}
+	if err := os.WriteFile(mod, []byte("module"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "python", "Lib", "site-packages"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	startupHook := filepath.Join(root, "python", "Lib", "site-packages", "sitecustomize.py")
+	if err := os.WriteFile(startupHook, []byte("print('untrusted startup hook')"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyCriticalBytes(valid, root); err == nil {
+		t.Fatal("unlisted Python startup hook was accepted in bundled runtime cache")
+	}
 	if st, err := os.Lstat(filepath.Join(root, "python", "python.exe")); err != nil || !st.Mode().IsRegular() {
 		t.Fatal("runtime was not extracted")
 	}
