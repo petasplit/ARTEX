@@ -132,9 +132,16 @@ ARTEX_MANAGED_BROWSER_PLAN_SHA256_T43=<lowercase SHA-256 of task 43 browser-plan
 
 Only tasks whose numeric IDs appear in the server's own environment may use the
 host tool \`run_managed_browser_plan\`. A worker cannot self-authorize by writing
-a JSON file. The separate native target-approval gate is **not yet wired**
-through this Python path: when it is enabled, the tool fails closed and directs
-the worker to ARTEX's existing gated browser MCP instead.
+a JSON file. When the native target gate is enabled, managed Chromium execution stays
+**blocked by default**. `mode=check_pins` reports independently checked
+origin-pin counts. An experimental pinned-proxy connection path can be enabled
+only if `ARTEX_MANAGED_BROWSER_PINNED_EGRESS_ENFORCED=1` is explicitly
+configured by the operator **after** independently restricting Chromium's
+outbound sockets to ARTEX's loopback proxy at the OS firewall. The proxy
+checks each new TCP connection via ARTEX's native pinned dialer and refuses
+unknown origins. The environment flag is an operator assertion—not proof of
+a correctly configured firewall. HTTPS CONNECT tunnels and existing live
+connections have separate counting and revocation caveats.
 
 **Mandatory independent origin policy:** In addition to the task-ID opt-in,
 configure `ARTEX_MANAGED_BROWSER_ORIGINS_T<task-id>` in the ARTEX server
@@ -271,3 +278,17 @@ For a test provider whose login requires username → Next → password → Sign
 ## Shared cross-process HTTP request reservations
 
 If enabled in ARTEX server environment, `ARTEX_NETWORK_QUOTA_DB` must be an absolute SQLite file path in an existing operator-controlled directory, and `ARTEX_NETWORK_QUOTA_LIMIT` is the numeric per-task ceiling (1–10,000,000). The server passes these along with the numeric task ID to the managed runner. Each browser route request reserves one unit atomically before forwarding; unavailable or exhausted ledgers deny the request. Native browser MCP is disabled under this mode because a single MCP action can generate multiple unaccounted requests. This does **not** enforce universal quotas on arbitrary Bash programs, scanners, raw sockets or tools ignoring the managed gateway. Use an OS egress firewall and verified proxy enforcement for such a claim.
+
+## Windows all-in-one executable
+
+The `windows-self-contained` build in the enhanced Windows Actions workflow
+embeds the versioned Python interpreter, its Playwright/cryptography wheels,
+Chromium, Node.js, the Playwright MCP package, and all ARTEX skills into the
+single executable `artex-selfcontained-windows-amd64.exe`. No separate pip,
+npm or browser download should be necessary at user runtime. At first launch
+the verified payload is unpacked into a user-local, hash-versioned runtime
+cache; critical files are hashed against the compiled payload on subsequent
+starts. `artex.exe -verify-bundled-runtime` runs an offline browser-launch and
+Node/MCP CLI smoke test. The normal lightweight ZIP is unchanged and remains
+a separate distribution. PostgreSQL and an LLM backend are still separate
+services; see `docs/self-contained-windows.md`.
