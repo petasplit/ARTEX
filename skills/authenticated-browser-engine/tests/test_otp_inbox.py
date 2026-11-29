@@ -37,6 +37,16 @@ class OTPInboxTests(unittest.TestCase):
         self.assertEqual(self.provider.last_status, "already_consumed")
         self.assertNotIn("123456", repr(self.provider.__dict__))
 
+    def test_consumption_can_span_reauthentication_without_reusing_old_code(self):
+        used = set()
+        first = OTPInbox("member", issued_after=1000, consumed=used)
+        self.envelope()
+        self.assertEqual(first.read(self.settings, self.secret, now=1002), "123456")
+        renewed = OTPInbox("member", issued_after=1003, consumed=used)
+        self.assertEqual(renewed.read(self.settings, self.secret, now=1004), "")
+        self.envelope(issued_at_unix=1004, code="654321")
+        self.assertEqual(renewed.read(self.settings, self.secret, now=1005), "654321")
+
     def test_stale_expired_future_wrong_role_and_challenge_fail_closed(self):
         for changes in ({"role": "admin"}, {"challenge_id": "other"},
                         {"issued_at_unix": 900}, {"expires_at_unix": 1001},

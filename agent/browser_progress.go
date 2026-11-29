@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/Autumn-27/artex/browsercoverage"
 )
 
 // offlineBrowserProgressSummaries contributes bounded local browser progress to
@@ -22,19 +25,30 @@ func offlineBrowserProgressSummaries(base string, taskID int64, env dataEnvelope
 	if err != nil {
 		return ""
 	}
-	lines := make([]string, 0, 8)
+	type candidate struct {
+		id   int64
+		name string
+	}
+	candidates := []candidate{}
 	for _, d := range dirs {
-		if len(lines) >= 8 {
-			break
-		}
 		if !d.IsDir() || !strings.HasPrefix(d.Name(), "i") {
 			continue
 		}
-		intentID, err := strconv.ParseInt(strings.TrimPrefix(d.Name(), "i"), 10, 64)
-		if err != nil || intentID <= 0 {
+		id, err := strconv.ParseInt(strings.TrimPrefix(d.Name(), "i"), 10, 64)
+		if err != nil || id <= 0 || "i"+strconv.FormatInt(id, 10) != d.Name() {
 			continue
 		}
-		file := filepath.Join(taskDir, d.Name(), "browser-progress.json")
+		candidates = append(candidates, candidate{id, d.Name()})
+	}
+	sort.Slice(candidates, func(i, j int) bool { return candidates[i].id > candidates[j].id })
+	lines := make([]string, 0, 8)
+	for _, d := range candidates {
+		if len(lines) >= 8 {
+			break
+		}
+		intentID := d.id
+
+		file := filepath.Join(taskDir, d.name, "browser-progress.json")
 		if !regularBoundedFile(file, 64<<10) {
 			continue
 		}
@@ -60,14 +74,8 @@ func offlineBrowserProgressSummaries(base string, taskID int64, env dataEnvelope
 			continue
 		}
 		last := checkpoint.Events[len(checkpoint.Events)-1]
-		allowedStages := map[string]bool{
-			"run_started": true, "role_started": true,
-			"session_restored": true, "login_verified": true,
-			"role_blocked": true, "route_visited": true,
-			"role_completed": true, "run_finished": true,
-			"run_interrupted": true,
-		}
-		if !allowedStages[last.Stage] ||
+
+		if !browsercoverage.ProgressStageAllowed(last.Stage) ||
 			(checkpoint.State != "running" && checkpoint.State != "finished" && checkpoint.State != "interrupted") ||
 			last.Requests < 0 || last.Discovered < 0 || last.Visited < 0 ||
 			last.Requests > 100000 || last.Discovered > 100000 ||

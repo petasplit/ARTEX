@@ -28,6 +28,10 @@ def plan_digest(config: dict, plan: dict) -> str:
         "discovery_approved": plan.get("crawl_discovered_links") is True
             and plan.get("operator_approved_link_navigation") is True,
     }
+    # Keep legacy inventory/request counters compatible with the bounded
+    # default. Only inventory is reusable; old authentication credit is not.
+    if config["max_reauth_per_role"] != 1:
+        shape["max_reauth_per_role"] = config["max_reauth_per_role"]
     raw = json.dumps(shape, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
 

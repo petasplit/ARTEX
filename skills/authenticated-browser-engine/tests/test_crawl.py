@@ -3,11 +3,11 @@ import sys
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from crawl import _otp_code, _secret, _wait_for_otp, save_private_json, _safe_route
+from crawl import _otp_code, _secret, _wait_for_otp, save_private_json, _safe_route, _login, _role_routes
 from model import new_ledger, validate_plan
 
 PLAN = {
@@ -23,6 +23,29 @@ PLAN = {
 
 
 class BrowserRunnerTests(unittest.TestCase):
+    def test_later_roles_receive_approved_shared_route_inventory_without_visit_credit(self):
+        config = validate_plan(PLAN)
+        ledger = new_ledger(config)
+        ledger.discover("/member-only-link", protected=True)
+        ledger.discover("/logout", protected=True)
+        approved = {**PLAN, "crawl_discovered_links": True, "operator_approved_link_navigation": True}
+        self.assertIn("https://lab.example.test/member-only-link", _role_routes(ledger, config, approved))
+        self.assertNotIn("https://lab.example.test/logout", _role_routes(ledger, config, approved))
+        self.assertNotIn("https://lab.example.test/member-only-link", _role_routes(ledger, config, PLAN))
+        self.assertEqual(ledger.routes["https://lab.example.test/member-only-link"]["role_visits"], {})
+
+    def test_session_renewal_never_repeats_signup(self):
+        role = {**PLAN["roles"][0], "signup": {"enabled": True, "operator_approved": True,
+                "url": "/signup", "username_selector": "#signup-user",
+                "password_selector": "#signup-pass", "submit_selector": "#signup"}}
+        page = Mock()
+        ledger = new_ledger(validate_plan(PLAN))
+        with patch.dict(os.environ, {"ARTEX_TEST_BROWSER_USER": "member@example.test",
+                                     "ARTEX_TEST_BROWSER_PASS": "test-password"}), \
+             patch("crawl._visible", side_effect=lambda page, selector, timeout: bool(selector)):
+            self.assertTrue(_login(page, role, ledger, "https://lab.example.test", 2000, allow_signup=False))
+        page.goto.assert_called_once_with("https://lab.example.test/login", wait_until="domcontentloaded", timeout=2000)
+
     def test_waits_for_configured_otp_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "code.txt"

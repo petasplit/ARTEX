@@ -30,10 +30,11 @@ def validate_otp_settings(settings: dict) -> None:
 
 
 class OTPInbox:
-    def __init__(self, role: str, *, issued_after: float | None = None):
+    def __init__(self, role: str, *, issued_after: float | None = None,
+                 consumed: set[str] | None = None):
         self.role = role
         self.issued_after = time.time() if issued_after is None else issued_after
-        self.consumed: set[str] = set()
+        self.consumed = consumed if consumed is not None else set()
         self.last_status = "not_requested"
 
     def _accept(self, code: object, challenge: str) -> str:

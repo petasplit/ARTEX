@@ -49,3 +49,24 @@ func TestOfflineBrowserProgressMalformedIgnored(t *testing.T) {
 		t.Fatal("malformed progress should be ignored")
 	}
 }
+
+func TestOfflineBrowserProgressShowsNewestRecoveryStages(t *testing.T) {
+	root := t.TempDir()
+	for i := int64(1); i <= 12; i++ {
+		dir := specialistIntentDir(root, 32, i)
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(map[string]any{"schema": 1, "runner": "artex-playwright-python-v1", "state": "running", "events": []map[string]any{{"stage": "session_reauthenticated", "requests": i, "routes_discovered": 2, "routes_visited": 0, "secret": "PRIVATE_VALUE"}}})
+		if err := os.WriteFile(filepath.Join(dir, "browser-progress.json"), b, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := offlineBrowserProgressSummaries(root, 32, newDataEnvelope())
+	if strings.Count(got, "intent=") != 8 || !strings.Contains(got, "intent=12 ") || !strings.Contains(got, "intent=5 ") || strings.Contains(got, "intent=4 ") {
+		t.Fatalf("wrong recovery ordering: %s", got)
+	}
+	if strings.Contains(got, "PRIVATE_VALUE") {
+		t.Fatal("private progress content leaked")
+	}
+}

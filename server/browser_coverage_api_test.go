@@ -199,3 +199,27 @@ func TestReadBrowserCoverageOrdersNumericIntents(t *testing.T) {
 		}
 	}
 }
+
+func TestReadBrowserCoverageAcceptsOnlyKnownRecoveryStages(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "tasks", "52", "i1")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, stage := range []string{"session_expired", "session_reauth_started", "session_reauthenticated", "SECRET_STAGE"} {
+		b, _ := json.Marshal(map[string]any{"schema": 1, "state": "running", "events": []map[string]any{{"stage": stage, "requests": 3}}})
+		if err := os.WriteFile(filepath.Join(dir, "browser-progress.json"), b, 0600); err != nil {
+			t.Fatal(err)
+		}
+		got := readBrowserCoverage(root, "52")
+		if stage == "SECRET_STAGE" {
+			if got.Available {
+				t.Fatal("unknown progress stage accepted")
+			}
+			continue
+		}
+		if !got.Available || len(got.Intents) != 1 || got.Intents[0].Stage != stage || got.CompleteIntents != 0 {
+			t.Fatalf("recovery progress misreported: %+v", got)
+		}
+	}
+}

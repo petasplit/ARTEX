@@ -134,9 +134,12 @@ def validate_plan(plan: dict) -> dict:
     page_limit = plan.get("max_pages_per_role", 20)
     requests = plan.get("max_requests", 200)
     delay = plan.get("min_delay_ms", 250)
-    if not isinstance(page_limit, int) or not 1 <= page_limit <= MAX_PAGES_PER_ROLE:
+    recovery_limit = plan.get("max_reauth_per_role", 1)
+    if type(recovery_limit) is not int or not 0 <= recovery_limit <= 2:
+        raise ValueError("max_reauth_per_role must be 0-2")
+    if type(page_limit) is not int or not 1 <= page_limit <= MAX_PAGES_PER_ROLE:
         raise ValueError("max_pages_per_role outside bounds")
-    if not isinstance(requests, int) or not 1 <= requests <= MAX_REQUESTS:
+    if type(requests) is not int or not 1 <= requests <= MAX_REQUESTS:
         raise ValueError("max_requests outside bounds")
     if not isinstance(delay, int) or not 100 <= delay <= 10000:
         raise ValueError("min_delay_ms outside bounds")
@@ -179,7 +182,7 @@ def validate_plan(plan: dict) -> dict:
             "idp_origins": idp_origins, "session_vault": vault,
             "roles": roles, "seed_paths": seed_paths, "protected_paths": protected_paths,
             "max_pages_per_role": page_limit, "max_requests": requests,
-            "min_delay_ms": delay,
+            "min_delay_ms": delay, "max_reauth_per_role": recovery_limit,
             "websocket_policy": socket_policy,
             "max_websocket_frames": socket_frames,
             "max_websocket_message_bytes": socket_bytes}
@@ -195,6 +198,8 @@ class RouteLedger:
     routes: dict = field(default_factory=dict)
     api_endpoints: dict = field(default_factory=dict)
     sessions: dict = field(default_factory=dict)
+    session_recovery: dict = field(default_factory=dict)
+    navigation_failures: dict = field(default_factory=dict)
     requests: int = 0
     denied_requests: int = 0
     max_requests: int = 200
@@ -269,6 +274,28 @@ class RouteLedger:
             raise ValueError("invalid session state")
         self.sessions[role] = {"role": role, "state": state, "blocker": blocker[:120]}
 
+    def invalidate_session(self, role: str, blocker: str) -> None:
+        """Drop this role's visit credit before any attempt to renew its session."""
+        self.mark_session(role, "expired", blocker)
+        for row in self.routes.values():
+            row["role_visits"].pop(role, None)
+            row["visited"] = bool(row["role_visits"])
+            row["visited_authenticated"] = any(v.get("authenticated") for v in row["role_visits"].values())
+
+    def navigation_failure(self, role: str, url: str, reason: str) -> None:
+        if role not in self.expected_roles or reason not in {
+            "http_status_rejected", "navigation_redirected", "navigation_failed",
+            "browser_connection_interrupted", "auth_marker_missing_after_navigation"
+        }:
+            raise ValueError("invalid navigation failure")
+        clean = canonical(url, self.base, self.origins)
+        if clean is None:
+            return
+        key = (role, clean)
+        if key not in self.navigation_failures and len(self.navigation_failures) >= 480:
+            return
+        self.navigation_failures[key] = {"role": role, "route": clean, "reason": reason}
+
     def visit(self, role: str, url: str, *, authenticated: bool) -> None:
         if role not in self.expected_roles:
             raise ValueError("undeclared role")
@@ -277,6 +304,7 @@ class RouteLedger:
             return
         # Only observed page navigation is a visit, not a HAR/network request.
         row = self.routes[clean]
+        self.navigation_failures.pop((role, clean), None)
         row["visited"] = True
         row["role_visits"][role] = {"authenticated": bool(authenticated)}
         if authenticated and self.sessions.get(role, {}).get("state") == "authenticated":
@@ -303,6 +331,8 @@ class RouteLedger:
             "sessions": [self.sessions.get(role, {"role": role, "state": "unknown", "blocker": ""})
                          for role in all_roles],
             "routes": sorted(self.routes.values(), key=lambda x: x["url"]),
+            "session_recovery": {role: dict(item) for role, item in sorted(self.session_recovery.items())},
+            "navigation_failures": sorted(self.navigation_failures.values(), key=lambda row: (row["role"], row["route"])),
             "api_endpoints": sorted(self.api_endpoints.values(),
                                     key=lambda x: (x["url"], x["method"])),
             "request_budget": {"used": self.requests, "max": self.max_requests,

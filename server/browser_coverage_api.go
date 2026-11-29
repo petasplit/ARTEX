@@ -54,13 +54,7 @@ func boundedRegularJSON(path string, limit int64, dest any) bool {
 }
 
 func browserStageAllowed(stage string) bool {
-	switch stage {
-	case "run_started", "role_started", "session_restored", "login_verified",
-		"role_blocked", "route_visited", "role_completed", "run_finished", "run_interrupted":
-		return true
-	default:
-		return false
-	}
+	return browsercoverage.ProgressStageAllowed(stage)
 }
 
 // readBrowserCoverage is pure file handling and requires a canonical, numeric

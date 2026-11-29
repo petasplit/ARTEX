@@ -68,6 +68,13 @@ class CheckpointTests(unittest.TestCase):
         self.assertNotEqual(plan_digest(validate_plan(changed), changed), self.digest)
         self.assertEqual(incomplete_inventory(self.path, self.config, "0"*64), ([], 0))
 
+    def test_recovery_policy_preserves_default_resume_and_binds_explicit_limits(self):
+        explicit = {**PLAN, "max_reauth_per_role": 1}
+        self.assertEqual(plan_digest(validate_plan(explicit), explicit), self.digest)
+        for limit in (0, 2):
+            changed = {**PLAN, "max_reauth_per_role": limit}
+            self.assertNotEqual(plan_digest(validate_plan(changed), changed), self.digest)
+
     def test_invalid_or_expired_or_out_of_scope_rejected(self):
         self.write(generated_at_unix=int(time.time())-90000)
         self.assertEqual(incomplete_inventory(self.path, self.config, self.digest), ([], 0))

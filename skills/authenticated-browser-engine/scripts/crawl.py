@@ -12,7 +12,6 @@ import json
 import os
 from pathlib import Path
 import tempfile
-import time
 
 from model import MAX_LINKS_PER_PAGE, canonical, new_ledger, validate_plan
 from session_vault import SessionVaultError, store, restore, discard
@@ -23,6 +22,7 @@ from checkpoint import plan_digest, incomplete_inventory
 from plan_integrity import APPROVED_PLAN_ENV, verify_approved_plan
 from auth_flow import login_steps
 from otp_inbox import OTPInbox
+from role_navigation import explore_role
 from shared_quota import SharedQuota
 from websocket_policy import route_websocket
 
@@ -60,9 +60,10 @@ def _safe_route(ledger, base: str, raw: str) -> str:
     return url
 
 
-def _login(page, role: dict, ledger, base: str, timeout_ms: int) -> bool:
+def _login(page, role: dict, ledger, base: str, timeout_ms: int, *,
+           allow_signup: bool = True, consumed_otp=None) -> bool:
     name = role["id"]
-    otp_inbox = OTPInbox(name)
+    otp_inbox = OTPInbox(name, consumed=consumed_otp)
     if isinstance(role.get("sso"), dict):
         return popup_sso_login(page, role, ledger, base, timeout_ms,
                                _secret, lambda r: _wait_for_otp(r, timeout_ms, inbox=otp_inbox), _visible)
@@ -74,7 +75,7 @@ def _login(page, role: dict, ledger, base: str, timeout_ms: int) -> bool:
 
     # Optional operator-authorized creation of exactly one test account. No retry.
     signup = role.get("signup")
-    if isinstance(signup, dict) and signup.get("enabled") is True:
+    if allow_signup and isinstance(signup, dict) and signup.get("enabled") is True:
         if signup.get("operator_approved") is not True:
             ledger.mark_session(name, "blocked", "test_signup_not_approved")
             return False
@@ -210,6 +211,22 @@ def _try_restore_session(page, role: dict, ledger, config: dict,
         return False
 
 
+def _role_routes(ledger, config: dict, plan: dict) -> list[str]:
+    pending = []
+    for path in [*config["protected_paths"], *config["seed_paths"]]:
+        url = ledger.discover(path, protected=path in config["protected_paths"])
+        if url is not None and url not in pending:
+            pending.append(url)
+    if (plan.get("crawl_discovered_links") is True and
+            plan.get("operator_approved_link_navigation") is True):
+        # Later roles receive inventory discovered by earlier roles, even when
+        # their own UI does not expose those links. Visits are never shared.
+        for url in ledger.routes:
+            if _safe_discovered_navigation(url) and url not in pending:
+                pending.append(url)
+    return pending
+
+
 def run(plan: dict, progress: ProgressRecorder | None = None, *, managed: bool = False,
         checkpoint_path: Path | None = None) -> dict:
     config = validate_plan(plan)
@@ -306,8 +323,10 @@ def run(plan: dict, progress: ProgressRecorder | None = None, *, managed: bool =
                                 context.close()
                                 context, page = _fresh_context(browser, ledger, timeout_ms, role=name, websocket_config=config)
 
+                        consumed_otp = set()
                         if not resumed and not _login(page, role, ledger,
-                                                      config["base"], timeout_ms):
+                                                      config["base"], timeout_ms,
+                                                      consumed_otp=consumed_otp):
                             emit(name, "role_blocked",
                                  ledger.sessions.get(name, {}).get("blocker", "login_unverified"))
                             continue
@@ -325,73 +344,45 @@ def run(plan: dict, progress: ProgressRecorder | None = None, *, managed: bool =
                                 emit(name, "role_blocked", "session_vault_write_failed")
                                 continue
 
-                        pending = []
-                        seen = set()
-                        for path in [*config["protected_paths"], *config["seed_paths"]]:
-                            url = ledger.discover(path, protected=path in config["protected_paths"])
-                            if url is not None and url not in pending:
-                                pending.append(url)
-                        if (plan.get("crawl_discovered_links") is True and
-                                plan.get("operator_approved_link_navigation") is True):
-                            # Previously discovered inventory is queued only
-                            # under explicit navigation approval. No old role
-                            # visit evidence is imported into this browser run.
-                            for old_url, _ in previous_routes:
-                                if (_safe_discovered_navigation(old_url) and
-                                        old_url not in pending):
-                                    pending.append(old_url)
+                        pending = _role_routes(ledger, config, plan)
 
-                        while pending and len(seen) < config["max_pages_per_role"]:
-                            if ledger.requests >= ledger.max_requests:
-                                ledger.mark_session(name, "blocked",
-                                                    "request_budget_exhausted")
-                                break
-                            url = pending.pop(0)
-                            if url in seen:
-                                continue
-                            seen.add(url)
-                            try:
-                                response = page.goto(url, wait_until="domcontentloaded",
-                                                     timeout=timeout_ms)
-                                current = _safe_route(ledger, config["base"], page.url)
-                                status = response.status if response is not None else 0
-                                if current != url or not 200 <= status < 400:
-                                    continue
-                                if not _visible(page, role["authenticated_selector"], 800):
-                                    ledger.mark_session(name, "expired",
-                                                        "auth_marker_missing_after_navigation")
-                                    if use_vault:
-                                        discard(vault_dir, name)
-                                    break
-                                ledger.visit(name, current, authenticated=True)
-                                for href in _collect_links(page, cap_links):
-                                    normalized = ledger.discover(href, protected=True)
-                                    approved = (plan.get("crawl_discovered_links") is True and
-                                                plan.get("operator_approved_link_navigation") is True)
-                                    if (approved and normalized and _safe_discovered_navigation(normalized)
-                                            and normalized not in seen and normalized not in pending):
-                                        pending.append(normalized)
-                                # Commit both verified visit and newly discovered
-                                # route inventory before the next navigation.
-                                emit(name, "route_visited")
-                            except Exception as exc:
-                                # When the server revokes the CDP lease (for
-                                # example during an operator takeover), stop
-                                # instead of claiming a clean completed pass.
-                                label = type(exc).__name__.lower()
-                                if ("targetclosed" in label or
-                                        "connectionclosed" in label or
-                                        "browserclosed" in label):
-                                    ledger.mark_session(name, "blocked",
-                                                        "browser_connection_interrupted")
-                                    emit(name, "role_blocked", "browser_connection_interrupted")
-                                    break
-                                continue
-                            time.sleep(config["min_delay_ms"] / 1000)
+                        def renew_session():
+                            nonlocal context, page
+                            if use_vault:
+                                discard(vault_dir, name)
+                            context.close()
+                            context, page = _fresh_context(browser, ledger, timeout_ms,
+                                                           role=name, websocket_config=config)
+                            # Renewal reuses only the approved login flow. It
+                            # must never try to create the account again.
+                            if not _login(page, role, ledger, config["base"], timeout_ms,
+                                          allow_signup=False, consumed_otp=consumed_otp):
+                                return None
+                            if use_vault:
+                                try:
+                                    store(vault_dir, config["base"], config["origins"],
+                                          name, context.storage_state(),
+                                          ttl_seconds=vault_config.get("ttl_seconds", 3600))
+                                except SessionVaultError:
+                                    ledger.mark_session(name, "blocked", "session_vault_write_failed")
+                                    return None
+                            return page
+
+                        explore_role(page, role, ledger, config, pending,
+                                     emit=emit, renew=renew_session,
+                                     canonical_current=lambda value: _safe_route(ledger, config["base"], value),
+                                     visible=_visible, collect_links=_collect_links,
+                                     safe_discovered=_safe_discovered_navigation,
+                                     discovery_approved=(plan.get("crawl_discovered_links") is True and
+                                                         plan.get("operator_approved_link_navigation") is True),
+                                     cap_links=cap_links, timeout_ms=timeout_ms)
+
                     finally:
-                        emit(name, "role_completed",
-                             ledger.sessions.get(name, {}).get("blocker", ""))
-                        context.close()
+                        try:
+                            emit(name, "role_completed",
+                                 ledger.sessions.get(name, {}).get("blocker", ""))
+                        finally:
+                            context.close()
             finally:
                 # In managed mode ARTEX owns the Chromium process; leaving the
                 # Playwright transport must not shut down the operator's browser.

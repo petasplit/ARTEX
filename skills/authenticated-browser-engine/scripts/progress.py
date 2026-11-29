@@ -11,6 +11,7 @@ import json
 STAGES = frozenset({
     "run_started", "role_started", "session_restored",
     "login_verified", "role_blocked", "route_visited",
+    "session_expired", "session_reauth_started", "session_reauthenticated",
     "role_completed", "run_finished", "run_interrupted",
 })
 
