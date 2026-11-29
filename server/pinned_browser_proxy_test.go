@@ -2,11 +2,11 @@ package server
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
-	"net"
-	"strings"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Autumn-27/artex/intercept"
@@ -30,9 +30,9 @@ func TestPinnedBrowserProxyNeedsNativeGateAndSharedQuota(t *testing.T) {
 
 func TestPinnedBrowserProxyOriginAllowlistAndDefaultPorts(t *testing.T) {
 	p := &pinnedBrowserProxy{allowed: map[string]bool{
-		"https://lab.example.test": true,
+		"https://lab.example.test":          true,
 		"https://api.lab.example.test:8443": true,
-		"http://127.0.0.1:8080": true,
+		"http://127.0.0.1:8080":            true,
 	}}
 	for _, input := range []struct{ scheme, authority string }{
 		{"https", "lab.example.test:443"},
@@ -59,7 +59,7 @@ func TestPinnedBrowserProxyOriginAllowlistAndDefaultPorts(t *testing.T) {
 
 func TestPinnedBrowserProxyRejectsUnknownRequestBeforeDial(t *testing.T) {
 	p := &pinnedBrowserProxy{
-		scope: intercept.TargetScope{Enabled: func() bool { return true }},
+		scope:   intercept.TargetScope{Enabled: func() bool { return true }},
 		allowed: map[string]bool{"http://lab.example.test": true},
 	}
 	for _, raw := range []string{
