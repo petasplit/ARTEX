@@ -30,6 +30,7 @@ func archive(t *testing.T, entries map[string]string) []byte {
 func TestEmbeddedRuntimeZipSafeExtraction(t *testing.T) {
 	root := t.TempDir()
 	valid := archive(t, map[string]string{
+		"runtime-manifest.json":                                "{\"schema\":1,\"platform\":\"windows-amd64\",\"python\":\"3.14\",\"playwright_python\":\"1.65.2\",\"cryptography\":\"50.0.2\",\"node\":\"v22\",\"playwright_mcp\":\"0.0.86\"}",
 		"python/python.exe":                                    "python",
 		"python/python314._pth":                                "python314.zip",
 		"node/node.exe":                                        "node",
@@ -45,6 +46,9 @@ func TestEmbeddedRuntimeZipSafeExtraction(t *testing.T) {
 	}
 	if err := verifyRuntimeFiles(runtimePaths(root)); err != nil {
 		t.Fatal(err)
+	}
+	if manifest, err := ReadManifest(runtimePaths(root)); err != nil || manifest.Playwright != "1.65.2" {
+		t.Fatalf("embedded dependency manifest failed: %+v %v", manifest, err)
 	}
 	if err := verifyCriticalBytes(valid, root); err != nil {
 		t.Fatal("embedded cache integrity verification failed:", err)
