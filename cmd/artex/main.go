@@ -153,7 +153,13 @@ func run() int {
 			slog.Error("[runtime] embedded interpreter import or Chromium verification failed")
 			return 1
 		}
-		fmt.Println("ARTEX embedded Python, Chromium and skills verified")
+		manifest, manifestErr := bundledruntime.ReadManifest(paths)
+		if manifestErr != nil {
+			slog.Error("[runtime] embedded dependency inventory invalid", "err", manifestErr)
+			return 1
+		}
+		fmt.Printf("ARTEX embedded runtime verified: Python %s, Playwright %s, cryptography %s, Node %s, Playwright MCP %s, Chromium, and ARTEX skills\\n",
+			manifest.Python, manifest.Playwright, manifest.Cryptography, manifest.Node, manifest.PlaywrightMCP)
 		return 0
 	}
 
