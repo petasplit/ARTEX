@@ -191,6 +191,13 @@ func (o *overriddenTool) AcceptsRawInput() bool {
 	return ok && r.AcceptsRawInput()
 }
 
+// QuotaManagedBrowserIdentity forwards only an identity explicitly
+// implemented by the underlying compiled ARTEX managed browser tool.
+func (o *overriddenTool) QuotaManagedBrowserIdentity() bool {
+	trusted, ok := o.CoreTool.(interface{ QuotaManagedBrowserIdentity() bool })
+	return ok && trusted.QuotaManagedBrowserIdentity()
+}
+
 func (o *overriddenTool) Call(ctx context.Context, in json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
 	return o.CoreTool.Call(ctx, injectDefaults(in, o.schema), tc)
 }
