@@ -32,7 +32,7 @@ func TestPinnedBrowserProxyOriginAllowlistAndDefaultPorts(t *testing.T) {
 	p := &pinnedBrowserProxy{allowed: map[string]bool{
 		"https://lab.example.test":          true,
 		"https://api.lab.example.test:8443": true,
-		"http://127.0.0.1:8080":            true,
+		"http://127.0.0.1:8080":             true,
 	}}
 	for _, input := range []struct{ scheme, authority string }{
 		{"https", "lab.example.test:443"},
