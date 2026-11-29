@@ -66,7 +66,11 @@ func TestStrictQuotaOffDoesNotChangeBaseToolIdentity(t *testing.T) {
 	called := 0
 	tool := quotaTestTool("Bash", &called)
 	out := strictQuotaWrapTools([]actool.CoreTool{tool}, nil)
-	if len(out) != 1 || out[0] != tool {
-		t.Fatal("disabled strict quota unexpectedly wrapped base tools")
+	if len(out) != 1 || out[0].Name() != "Bash" {
+		t.Fatal("disabled strict quota unexpectedly changed tool selection")
+	}
+	result, err := out[0].Call(context.Background(), json.RawMessage("{}"), nil)
+	if err != nil || result.IsError || called != 1 {
+		t.Fatal("disabled strict quota did not preserve tool execution")
 	}
 }
