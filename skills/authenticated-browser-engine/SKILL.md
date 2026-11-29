@@ -190,6 +190,17 @@ enabled. The worker calls \`run_managed_browser_plan\` with
 Only the server may provide the CDP token; never supply it, a private URL, a
 password, or a script as a tool argument.
 
+When the native target-approval gate is enabled, the worker may request
+`{"mode":"check_pins"}` on the same operator-approved plan. This performs
+bounded DNS/host pin preflight checks using ARTEX's existing native target
+interceptor and returns **counts only**: covered, awaiting approval, or
+blocked origins. It does not open a browser, issue a CDP token, create a
+target-approval request, or mark a target as executable. Use ARTEX's normal
+target approval UI to authorize missing pins. **Even when every origin is
+covered, managed Chromium execution remains disabled under the native gate**
+until each browser connection can be forced through the existing pinned
+dialer; a one-time hostname preflight alone cannot prevent DNS rebinding.
+
 The backend forwards only test-account credential variables namespaced to the authorized task,
 e.g. \`ARTEX_TEST_T42_MEMBER_EMAIL\` and \`ARTEX_TEST_T42_MEMBER_PASSWORD\` for task #42. A
 plan cannot request a different task ID's variables. When the session vault is enabled,
