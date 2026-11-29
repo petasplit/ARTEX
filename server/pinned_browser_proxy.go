@@ -23,13 +23,13 @@ import (
 )
 
 type pinnedBrowserProxy struct {
-	server  *http.Server
+	server   *http.Server
 	listener net.Listener
-	scope   intercept.TargetScope
-	allowed map[string]bool
-	taskID  int64
-	mu      sync.Mutex
-	tunnels map[net.Conn]bool
+	scope    intercept.TargetScope
+	allowed  map[string]bool
+	taskID   int64
+	mu       sync.Mutex
+	tunnels  map[net.Conn]bool
 }
 
 func newPinnedBrowserProxy(scope intercept.TargetScope, origins []string) (*pinnedBrowserProxy, error) {
