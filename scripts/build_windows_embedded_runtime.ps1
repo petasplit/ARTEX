@@ -16,6 +16,14 @@ New-Item -ItemType Directory -Force -Path $sitePackages, $browserPath | Out-Null
 $pythonURL = "https://www.python.org/ftp/python/$PythonVersion/python-$PythonVersion-embed-amd64.zip"
 Write-Host "Fetching official CPython $PythonVersion Windows x64 embeddable distribution"
 Invoke-WebRequest -Uri $pythonURL -OutFile $archive -MaximumRedirection 5
+# Official Python.org release checksum (Python 3.14.10, Windows amd64
+# embeddable distribution). Refuse CDN corruption or dependency substitution.
+if ($PythonVersion -ne "3.14.10") { throw "CPython version is not independently pinned" }
+$expectedPythonArchiveHash = "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159"
+$actualPythonArchiveHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($actualPythonArchiveHash -ne $expectedPythonArchiveHash) {
+    throw "Python 3.14.10 embeddable release SHA-256 mismatch"
+}
 Expand-Archive -LiteralPath $archive -DestinationPath $pythonPath -Force
 $interpreter = Join-Path $pythonPath "python.exe"
 if (-not (Test-Path -LiteralPath $interpreter)) { throw "CPython embeddable executable missing" }
