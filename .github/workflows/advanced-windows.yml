@@ -142,6 +142,7 @@ jobs:
   # embeds Python, its wheels, Chromium and all ARTEX skills at build time.
   # No Python, pip, Node, Playwright or browser download is needed on user PCs.
   windows-self-contained:
+    needs: windows-amd64
     runs-on: windows-latest
     timeout-minutes: 110
     env:
