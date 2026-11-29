@@ -5,7 +5,7 @@ on:
     branches: [feature/adaptive-lab-windows-build]
   pull_request:
     branches: [main, feature/adaptive-lab-windows-build]
-    types: [opened, synchronize, reopened, edited, labeled]
+    types: [opened, synchronize, reopened, edited, labeled, ready_for_review]
   workflow_dispatch:
 
 concurrency:
