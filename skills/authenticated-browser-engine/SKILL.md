@@ -292,3 +292,19 @@ starts. `artex.exe -verify-bundled-runtime` runs an offline browser-launch and
 Node/MCP CLI smoke test. The normal lightweight ZIP is unchanged and remains
 a separate distribution. PostgreSQL and an LLM backend are still separate
 services; see `docs/self-contained-windows.md`.
+
+## WebSocket safety and request budgets
+
+HTTP routing does not intercept WebSocket connections. ARTEX now registers
+`browser_context.route_web_socket` **before** opening a page, with
+`websocket_policy: "block"` as the default. Only an explicitly reviewed,
+SHA-256-pinned plan with `websocket_policy: "bounded"` and
+`operator_approved_websocket: true` can connect to a declared exact
+application or IdP origin. Optional `max_websocket_frames` (1–1000;
+default 100) and `max_websocket_message_bytes` (64–65536; default 16384)
+bound the connection. Every outbound frame reserves shared task quota;
+inbound frames and message sizes are also bounded. Denied origins or
+exhausted budgets close the connection and do not generate remote traffic.
+WebSocket frames are network operations, **not HTTP requests**, and their
+separate accounting is conservative. Absent the Playwright routing API,
+the browser runner fails closed rather than opening unfiltered sockets.
