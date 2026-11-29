@@ -1,11 +1,13 @@
 import os
 import sys
 import tempfile
+import threading
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from crawl import _otp_code, _secret, save_private_json, _safe_route
+from crawl import _otp_code, _secret, _wait_for_otp, save_private_json, _safe_route
 from model import new_ledger, validate_plan
 
 PLAN = {
@@ -21,6 +23,18 @@ PLAN = {
 
 
 class BrowserRunnerTests(unittest.TestCase):
+    def test_waits_for_configured_otp_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "code.txt"
+            role = {"otp_file_env": "ARTEX_TEST_OTP_FILE"}
+            with patch.dict(os.environ, {"ARTEX_TEST_OTP_FILE": str(path)}):
+                writer = threading.Timer(0.1, lambda: path.write_text("123456"))
+                writer.start()
+                try:
+                    self.assertEqual(_wait_for_otp(role, 2500), "123456")
+                finally:
+                    writer.join()
+
     def test_no_secret_in_invalid_env(self):
         self.assertEqual(_secret({"username_env":"AWS_SECRET_ACCESS_KEY"},"username_env"),"")
 
