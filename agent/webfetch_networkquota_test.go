@@ -60,3 +60,24 @@ func TestWebFetchRedirectStopsWhenOnlyFirstHopIsBudgeted(t *testing.T) {
 		t.Fatalf("redirect should leave a one-unit quota intact: used=%d err=%v", used, err)
 	}
 }
+
+func TestWebFetchSharedQuotaNeverRetriesOutsideConfiguredProxy(t *testing.T) {
+	t.Setenv("ARTEX_NETWORK_QUOTA_DB", filepath.Join(t.TempDir(), "quota.sqlite"))
+	t.Setenv("ARTEX_NETWORK_QUOTA_LIMIT", "2")
+	original := egressGovernor
+	egressGovernor = func() *egress.Governor { return egress.New(egress.Profile{Name: "off"}) }
+	t.Cleanup(func() { egressGovernor = original })
+	pair := newRedirectPair(t)
+	ctx := intercept.WithTargetScope(t.Context(), intercept.TargetScope{TaskID: "44"})
+	_, isError := callWebFetch(t, ctx, "http://127.0.0.1:1", pair.start)
+	if !isError {
+		t.Fatal("failed proxy must not silently retry over an unmetered direct connection")
+	}
+	if pair.startHits.Load() != 0 || pair.finalHits.Load() != 0 {
+		t.Fatalf("unmetered direct fallback occurred: origin=%d final=%d",
+			pair.startHits.Load(), pair.finalHits.Load())
+	}
+	if used, err := networkquota.Used(ctx, 44); err != nil || used != 1 {
+		t.Fatalf("failed proxied attempt should reserve exactly one unit: %d err=%v", used, err)
+	}
+}
