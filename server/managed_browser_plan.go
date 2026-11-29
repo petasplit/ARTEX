@@ -215,8 +215,9 @@ func (s *Server) toolRunManagedBrowserPlan() actool.CoreTool {
 			if !ok || task == nil {
 				return actool.Errorf("managed browser task unavailable"), nil
 			}
-			if cmdArgs.Mode == "run" && task.targetGate.Load() {
-				return actool.Errorf("native target approval gate is enabled; this browser runner cannot bypass target pins"), nil
+			if cmdArgs.Mode == "run" && task.targetGate.Load() &&
+				os.Getenv("ARTEX_MANAGED_BROWSER_PINNED_EGRESS_ENFORCED") != "1" {
+				return actool.Errorf("native target gate enabled: managed browser requires independently enforced OS egress confinement before using the pinned proxy"), nil
 			}
 			dir := filepath.Join(s.m.dir, "tasks", strconv.FormatInt(ri.TaskID, 10),
 				"i"+strconv.FormatInt(ri.IntentID, 10))
@@ -316,6 +317,25 @@ func (s *Server) toolRunManagedBrowserPlan() actool.CoreTool {
 			holder, label := browserRunHolder(ri, "worker")
 			runCtx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
+			if task.targetGate.Load() {
+				// The original recording proxy does not enforce ARTEX's native
+				// DNS/IP pins. Use a task-scoped pinned proxy instead, and trust
+				// the site's normal TLS certificate chain (no capture CA).
+				// The operator must *also* enforce direct-egress blocking for
+				// Chromium using OS firewall policy: proxy flags alone are not
+				// an egress security boundary.
+				pinnedProxy, e := newPinnedBrowserProxy(
+					task.targetScope(0), managedBrowserDeclaredOrigins(plan))
+				if e != nil {
+					return actool.Errorf("native browser pin proxy requires a working target gate, operator origins, and shared quota"), nil
+				}
+				proxy, e = pinnedProxy.start(runCtx)
+				if e != nil {
+					return actool.Errorf("native browser pin proxy unavailable"), nil
+				}
+				defer pinnedProxy.close()
+				ca = ""
+			}
 			if s.browser.Ensure(runCtx, browserProfileScope(ri), proxy, ca, holder) != nil {
 				return actool.Errorf("shared browser unavailable or held by another run"), nil
 			}
