@@ -276,6 +276,33 @@ function interceptPageQuery(page: number, size: number, filter: InterceptApprova
   return query.toString();
 }
 
+export interface ReadinessComponent {
+  state: string;
+  evidence: string;
+  count?: number;
+  configured?: boolean;
+  enabled?: boolean;
+  running?: boolean;
+}
+
+export interface ReadinessInventory {
+  checked_at: string;
+  service: ReadinessComponent;
+  database: ReadinessComponent;
+  llm: ReadinessComponent;
+  skills: ReadinessComponent;
+  mcp: ReadinessComponent & {
+    enabled_count: number;
+    last_connected_ok: number;
+    last_connected_failed: number;
+    never_checked: number;
+    enabled_with_cached_tools: number;
+  };
+  traffic_capture: ReadinessComponent;
+  shared_browser: ReadinessComponent;
+  agent_isolation: ReadinessComponent;
+}
+
 export const api = {
   // Backend application version (injected via ldflags at release, default "dev").
   // build.commit fills in the source revision for local builds, so the top bar
@@ -296,6 +323,9 @@ export const api = {
       latest_version?: string;
       isolation?: { mode: "isolated" | "degraded"; reason?: string };
     }>("/health"),
+
+  readinessInventory: () =>
+    get<ReadinessInventory>("/readiness"),
 
   // ---- auth ----
   authStatus: () => get<{ initialized: boolean }>("/auth/status"),

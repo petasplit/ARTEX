@@ -897,6 +897,36 @@ type MCPServer struct {
 	Tools          []string        `json:"tools,omitempty"` // cached tool names (mcp_tools_cache)
 }
 
+// MCPReadinessSummary contains aggregate MCP availability only. It deliberately
+// omits names, commands, URLs, environment variables and connection errors so
+// readiness reporting never decrypts or exposes server configuration.
+type MCPReadinessSummary struct {
+	Configured          int `json:"configured"`
+	Enabled             int `json:"enabled"`
+	LastConnectedOK     int `json:"last_connected_ok"`
+	LastConnectedFailed int `json:"last_connected_failed"`
+	NeverChecked        int `json:"never_checked"`
+	EnabledWithTools    int `json:"enabled_with_cached_tools"`
+}
+
+// MCPReadiness returns safe aggregate counts from the most recent stored
+// connection attempts. These are historical observations, not live sessions.
+func (d *DB) MCPReadiness(ctx context.Context) (MCPReadinessSummary, error) {
+	var s MCPReadinessSummary
+	err := d.QueryRowContext(ctx, `SELECT
+		COUNT(*),
+		COUNT(*) FILTER (WHERE enabled),
+		COUNT(*) FILTER (WHERE enabled AND last_connect_ok IS TRUE),
+		COUNT(*) FILTER (WHERE enabled AND last_connect_ok IS FALSE),
+		COUNT(*) FILTER (WHERE enabled AND last_connect_ok IS NULL),
+		COUNT(*) FILTER (WHERE enabled AND EXISTS (
+			SELECT 1 FROM mcp_tools_cache c WHERE c.server_id=mcp_servers.id
+		))
+		FROM mcp_servers`).Scan(&s.Configured, &s.Enabled, &s.LastConnectedOK,
+		&s.LastConnectedFailed, &s.NeverChecked, &s.EnabledWithTools)
+	return s, err
+}
+
 func (d *DB) ListMCP() ([]*MCPServer, error) {
 	rows, err := d.Query(`SELECT id,name,transport,COALESCE(command,''),args,env,COALESCE(url,''),enabled,insecure,COALESCE(timeout_seconds,120),last_connect_at,last_connect_ok,last_connect_err FROM mcp_servers ORDER BY id`)
 	if err != nil {
