@@ -3,8 +3,8 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"net/url"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
