@@ -53,6 +53,39 @@ func ReadManifest(paths Paths) (Manifest, error) {
 		info.Cryptography == "" || info.PlaywrightMCP == "" {
 		return info, errors.New("embedded dependency manifest incomplete")
 	}
+	// In addition to verifying every file against the archive embedded in
+	// ARTEX, check that the version inventory actually names the executables
+	// it claims to document.
+	checks := []struct {
+		path   string
+		digest string
+	}{
+		{paths.Python, info.PythonSHA256},
+		{paths.Node, info.NodeSHA256},
+	}
+	browser, _ := filepath.Glob(filepath.Join(paths.BrowserRoot, "chromium-*", "chrome-win64", "chrome.exe"))
+	if len(browser) != 1 {
+		return info, errors.New("embedded dependency manifest cannot identify Chromium")
+	}
+	checks = append(checks, struct {
+		path   string
+		digest string
+	}{browser[0], info.ChromiumSHA256})
+	for _, check := range checks {
+		if len(check.digest) != sha256.Size*2 {
+			return info, errors.New("embedded dependency manifest has invalid SHA-256")
+		}
+		file, err := os.Open(check.path)
+		if err != nil {
+			return info, errors.New("embedded dependency executable missing")
+		}
+		h := sha256.New()
+		_, copyErr := io.Copy(h, file)
+		_ = file.Close()
+		if copyErr != nil || hex.EncodeToString(h.Sum(nil)) != check.digest {
+			return info, errors.New("embedded dependency manifest SHA-256 mismatch")
+		}
+	}
 	return info, nil
 }
 
