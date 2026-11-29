@@ -34,6 +34,12 @@ func specialistScriptPath() string {
 }
 
 func specialistPython() (string, []string) {
+	if bundled := os.Getenv("ARTEX_BUNDLED_PYTHON"); bundled != "" {
+		if regularBoundedFile(bundled, 100<<20) {
+			return bundled, nil
+		}
+		return "", nil // damaged bundle must never fall back to ambient Python
+	}
 	if runtime.GOOS == "windows" {
 		if p, err := exec.LookPath("py.exe"); err == nil {
 			return p, []string{"-3"}
@@ -60,7 +66,12 @@ func runSpecialistReview(ctx context.Context, workDir string, taskID, intentID i
 	if !specialistReviewEnabled() || ctx.Err() != nil || taskID < 1 || intentID < 1 {
 		return false
 	}
-	dir := specialistIntentDir(workDir, taskID, intentID)
+	return runSpecialistReviewInDir(ctx, specialistIntentDir(workDir, taskID, intentID))
+}
+
+// runSpecialistReviewInDir uses the same isolated offline reviewers for a solo
+// assessment as for a task worker. The caller owns approval and input policy.
+func runSpecialistReviewInDir(ctx context.Context, dir string) bool {
 	metadata := filepath.Join(dir, "assessment-input.json")
 	script := specialistScriptPath()
 	if !regularBoundedFile(metadata, 4<<20) || !regularBoundedFile(script, 1<<20) {

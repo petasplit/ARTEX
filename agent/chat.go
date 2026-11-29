@@ -226,7 +226,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 
 	system, boundary := deferredSystem(chatSystem(agentKey, c.workDir, sessionWorkDir), def)
 	if assessment != nil {
-		system = append(system, "Autonomous assessment controller: call assessment_control snapshot first and tools with a capability query when choosing a tool. Record approved scope, each discovered role/method/surface/risk combination, expected signals and observations. Record a verified or blocked auth item before testing protected routes. Run relevant specialist skills/tools and record their evidence; reconcile their outputs. Record independent evidence, a negative control and a recheck before a finding. Advance each stage and call finish. If blocked, record it and continue other in-scope work; partial is an explicit outcome. The checkpoint is a planning record, not proof by itself.")
+		system = append(system, "Autonomous assessment controller: call assessment_control snapshot first, tools with a capability query when choosing a tool, and evidence to find observed tool-result references. Record approved scope and each discovered role/method/surface/risk combination. Import the fresh browser report with import_browser to reconcile authenticated roles and routes; call review to execute the available offline specialist suite. Record each test hypothesis's expected signal, observation and next action. Cite distinct observed tool results for finding evidence, negative control and independent recheck; then use the normal traffic-backed finding tool for actual reporting. Advance stages and call finish. Record blockers and continue other in-scope work; partial is an explicit outcome. This checkpoint is planning provenance, not proof by itself.")
 	}
 	opts := agentcore.Options{
 		Provider:        c.prov,
@@ -304,6 +304,11 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 		}
 	}
 	text, _, err := captureRunSession(ctx, s, message, func(r db.Activity) {
+		if assessment != nil {
+			if stateErr := assessment.observe(r); stateErr != nil {
+				slog.Warn("could not record assessment tool provenance", "session", sessionID, "error", stateErr)
+			}
+		}
 		if runRecorder != nil {
 			if ledgerErr := runRecorder.observe(r); ledgerErr != nil {
 				slog.Warn("could not update autonomous run checkpoint", "session", sessionID, "error", ledgerErr)
@@ -314,6 +319,12 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 		// after the controller has checked whether the assessment was finished.
 		if agentKey == "pentest" && (r.Kind == "thinking" || r.Kind == "text") {
 			return
+		}
+		if assessment != nil && r.Kind == "result" && !assessment.ready() && !r.IsError {
+			assessment.mu.Lock()
+			r.Summary = "Assessment paused at " + assessment.data.Stage
+			r.Detail = r.Summary
+			assessment.mu.Unlock()
 		}
 		if emit != nil {
 			r.Worker = agentKey
