@@ -6,6 +6,7 @@ package bundledruntime
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 type Paths struct {
@@ -104,16 +106,25 @@ func Verify(paths Paths) error {
 	if err := verifyRuntimeFiles(paths); err != nil {
 		return err
 	}
-	command := exec.Command(paths.Python, "-c",
-		"import playwright, cryptography; import playwright.sync_api")
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	// Verify actual headless Chromium startup rather than just the presence
+	// of a chrome.exe file. The only page opened is about:blank; no network.
+	probe := "from playwright.sync_api import sync_playwright\\n" +
+		"with sync_playwright() as p:\\n" +
+		"    b = p.chromium.launch(headless=True)\\n" +
+		"    page = b.new_page()\\n" +
+		"    page.goto('about:blank')\\n" +
+		"    b.close()\\n"
+	command := exec.CommandContext(ctx, paths.Python, "-c", probe)
 	command.Env = append(os.Environ(), "PYTHONNOUSERSITE=1",
 		"PLAYWRIGHT_BROWSERS_PATH="+paths.BrowserRoot)
 	if err := command.Run(); err != nil {
-		return errors.New("embedded Python dependencies could not be imported")
+		return errors.New("embedded Python/Playwright could not launch Chromium")
 	}
-	node := exec.Command(paths.Node, "--version")
+	node := exec.CommandContext(ctx, paths.Node, paths.MCPCLI, "--help")
 	if err := node.Run(); err != nil {
-		return errors.New("embedded Node.js runtime could not start")
+		return errors.New("embedded Node.js Playwright MCP CLI could not start")
 	}
 	entries, err := filepath.Glob(filepath.Join(paths.BrowserRoot, "chromium-*", "chrome-win64", "chrome.exe"))
 	if err != nil || len(entries) == 0 {
