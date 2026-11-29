@@ -182,20 +182,20 @@ func boundedManagedFile(path string, max int64) bool {
 
 func (s *Server) toolRunManagedBrowserPlan() actool.CoreTool {
 	return wrTool("run_managed_browser_plan",
-		"Validate or run the fixed task/intent browser-plan.json through the ARTEX server-owned shared Chromium. "+
+		"Validate, check native target pins, or run the fixed task/intent browser-plan.json through the ARTEX server-owned shared Chromium. "+
 			"Requires ARTEX_MANAGED_BROWSER_TASK_IDS, ARTEX_MANAGED_BROWSER_ORIGINS_T<id>, and ARTEX_MANAGED_BROWSER_PLAN_SHA256_T<id> in the server environment. "+
 			"Use only declared test accounts and in-scope origins. This runner refuses tasks whose separate target approval gate is enabled; "+
 			"it cannot bypass CAPTCHA or hardware MFA. No CDP token or script path is accepted from the agent.",
 		objSchema(map[string]any{
-			"mode": strParam("validate or run"),
+			"mode": strParam("validate, check_pins, or run"),
 		}, "mode"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var cmdArgs struct {
 				Mode string `json:"mode"`
 			}
 			if json.Unmarshal(in, &cmdArgs) != nil ||
-				(cmdArgs.Mode != "validate" && cmdArgs.Mode != "run") {
-				return actool.Errorf("mode must be validate or run"), nil
+				(cmdArgs.Mode != "validate" && cmdArgs.Mode != "check_pins" && cmdArgs.Mode != "run") {
+				return actool.Errorf("mode must be validate, check_pins, or run"), nil
 			}
 			ri := agent.RunInfoFrom(ctx)
 			if ri.TaskID <= 0 || ri.IntentID <= 0 ||
@@ -243,6 +243,15 @@ func (s *Server) toolRunManagedBrowserPlan() actool.CoreTool {
 				strconv.FormatInt(ri.TaskID, 10))
 			if managedOperatorApprovesPlan(plan, operatorOrigins) != nil {
 				return actool.Errorf("managed browser origins require separate per-task operator approval"), nil
+			}
+			if cmdArgs.Mode == "check_pins" {
+				// DNS/pin preflight checks only the operator-approved plan origins.
+				// It never launches Chromium and never grants an execution permit.
+				summary, err := checkManagedBrowserPins(ctx, task, plan)
+				if err != nil {
+					return actool.Errorf("native target pin preflight unavailable or incomplete"), nil
+				}
+				return jsonResult(summary)
 			}
 			python, prefix := managedBrowserPython()
 			if python == "" {
