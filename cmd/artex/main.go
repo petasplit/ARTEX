@@ -137,9 +137,10 @@ func run() int {
 		// Prefer the embedded Windows Node/MCP launchers over any executable
 		// on the host PATH. This prevents unintended package-manager downloads.
 		_ = os.Setenv("PATH", paths.BinDir+";"+paths.NodeDir+";"+os.Getenv("PATH"))
-		if strings.TrimSpace(os.Getenv("ARTEX_SKILL_DIR")) == "" {
-			_ = os.Setenv("ARTEX_SKILL_DIR", paths.Skills)
-		}
+		// Both the general skill loader and the specialist-review child use
+		// the exact embedded skill tree. A preexisting environment override
+		// must not silently substitute unbundled or incompatible scripts.
+		_ = os.Setenv("ARTEX_SKILL_DIR", paths.Skills)
 		_ = os.Setenv("ARTEX_SKILLS_DIR", paths.Skills)
 	} else if *verifyEmbeddedRuntime {
 		slog.Error("[runtime] this binary does not contain embedded browser dependencies")
