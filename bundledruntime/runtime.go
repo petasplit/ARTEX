@@ -110,12 +110,12 @@ func Verify(paths Paths) error {
 	defer cancel()
 	// Verify actual headless Chromium startup rather than just the presence
 	// of a chrome.exe file. The only page opened is about:blank; no network.
-	probe := "from playwright.sync_api import sync_playwright\\n" +
-		"with sync_playwright() as p:\\n" +
-		"    b = p.chromium.launch(headless=True)\\n" +
-		"    page = b.new_page()\\n" +
-		"    page.goto('about:blank')\\n" +
-		"    b.close()\\n"
+	probe := "from playwright.sync_api import sync_playwright\n" +
+		"with sync_playwright() as p:\n" +
+		"    b = p.chromium.launch(headless=True)\n" +
+		"    page = b.new_page()\n" +
+		"    page.goto('about:blank')\n" +
+		"    b.close()\n"
 	command := exec.CommandContext(ctx, paths.Python, "-c", probe)
 	command.Env = append(os.Environ(), "PYTHONNOUSERSITE=1",
 		"PLAYWRIGHT_BROWSERS_PATH="+paths.BrowserRoot)
