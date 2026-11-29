@@ -9,6 +9,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit, urlunsplit
 from auth_flow import validate_login_flow
+from otp_inbox import validate_otp_settings
 
 MAX_ROLES = 6
 MAX_PAGES_PER_ROLE = 80
@@ -89,10 +90,12 @@ def validate_plan(plan: dict) -> dict:
                 raise ValueError(f"role {ident} missing {key}")
         if canonical(role["login_url"], base, verified) is None:
             raise ValueError("login URL out of scope")
+        validate_otp_settings(role)
         sso = role.get("sso")
         if sso is not None:
             if not isinstance(sso, dict) or sso.get("operator_approved") is not True:
                 raise ValueError("SSO popup flow requires explicit operator approval")
+            validate_otp_settings(sso)
             for key in ("trigger_selector", "username_selector", "password_selector",
                         "submit_selector", "username_env", "password_env"):
                 if not isinstance(sso.get(key), str) or not sso[key]:

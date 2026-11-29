@@ -22,6 +22,7 @@ from managed_cdp import connect_managed, managed_cdp_endpoint
 from checkpoint import plan_digest, incomplete_inventory
 from plan_integrity import APPROVED_PLAN_ENV, verify_approved_plan
 from auth_flow import login_steps
+from otp_inbox import OTPInbox
 from shared_quota import SharedQuota
 from websocket_policy import route_websocket
 
@@ -34,30 +35,12 @@ def _secret(role: dict, field: str) -> str:
 
 
 def _otp_code(role: dict) -> str:
-    inline = _secret(role, "otp_env")
-    if inline:
-        return inline.strip()[:24]
-    filename = _secret(role, "otp_file_env")
-    if not filename:
-        return ""
-    path = Path(filename)
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > 128:
-        return ""
-    return path.read_text(encoding="utf-8").strip()[:24]
+    return OTPInbox(role.get("id", "")).read(role, _secret)
 
 
-def _wait_for_otp(role: dict, timeout_ms: int) -> str:
-    """Wait briefly for an authorized inbox adapter to publish the code."""
-    code = _otp_code(role)
-    if code or not _secret(role, "otp_file_env"):
-        return code
-    deadline = time.monotonic() + min(timeout_ms / 1000, 45)
-    while time.monotonic() < deadline:
-        time.sleep(1)
-        code = _otp_code(role)
-        if code:
-            return code
-    return ""
+def _wait_for_otp(role: dict, timeout_ms: int, *, inbox=None) -> str:
+    provider = inbox if inbox is not None else OTPInbox(role.get("id", ""))
+    return provider.wait(role, timeout_ms, _secret)
 
 
 def _visible(page, selector: str, timeout_ms: int = 1200) -> bool:
@@ -79,9 +62,10 @@ def _safe_route(ledger, base: str, raw: str) -> str:
 
 def _login(page, role: dict, ledger, base: str, timeout_ms: int) -> bool:
     name = role["id"]
+    otp_inbox = OTPInbox(name)
     if isinstance(role.get("sso"), dict):
         return popup_sso_login(page, role, ledger, base, timeout_ms,
-                               _secret, lambda r: _wait_for_otp(r, timeout_ms), _visible)
+                               _secret, lambda r: _wait_for_otp(r, timeout_ms, inbox=otp_inbox), _visible)
     email = _secret(role, "username_env")
     password = _secret(role, "password_env")
     if not email or not password:
@@ -118,7 +102,7 @@ def _login(page, role: dict, ledger, base: str, timeout_ms: int) -> bool:
             return False
         if role.get("login_flow"):
             blocker = login_steps(page, role, role["login_flow"], _secret,
-                                  lambda r: _wait_for_otp(r, timeout_ms), _visible, timeout_ms)
+                                  lambda r: _wait_for_otp(r, timeout_ms, inbox=otp_inbox), _visible, timeout_ms)
             if blocker:
                 ledger.mark_session(name, "blocked", blocker)
                 return False
@@ -128,7 +112,7 @@ def _login(page, role: dict, ledger, base: str, timeout_ms: int) -> bool:
             page.locator(role["submit_selector"]).first.click(timeout=timeout_ms)
             otp_selector = role.get("otp_selector", "")
             if otp_selector and _visible(page, otp_selector, 1800):
-                code = _wait_for_otp(role, timeout_ms)
+                code = _wait_for_otp(role, timeout_ms, inbox=otp_inbox)
                 if not code:
                     ledger.mark_session(name, "blocked", "otp_requires_operator")
                     return False
