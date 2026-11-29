@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/bundledruntime"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/egress"
 	"github.com/Autumn-27/artex/server"
@@ -118,8 +119,33 @@ func run() int {
 		sharedBrowserLockTimeout = flag.Duration("shared-browser-lock-timeout", envDuration("ARTEX_SHARED_BROWSER_LOCK_TIMEOUT", server.DefaultSharedBrowserLockTimeout), "how long an idle operator take-over or ask_operator hold keeps the shared browser before automatically expiring (env ARTEX_SHARED_BROWSER_LOCK_TIMEOUT)")
 		// Development escape of the isolation self-test, off by default.
 		devNoIsolation = flag.Bool(server.DevNoIsolationFlag, false, "DEVELOPMENT ONLY: on Linux as root, start even when the agent isolation self-test fails; agent processes and file tools may then read the server's keys, config and database credentials")
+		verifyEmbeddedRuntime = flag.Bool("verify-bundled-runtime", false, "verify and extract embedded Python, Playwright, Chromium and ARTEX skills, then exit")
 	)
 	flag.Parse()
+
+	// Self-contained builds carry an entire local Python and Chromium runtime
+	// inside the executable. Unpack a content-versioned copy before the skill
+	// loader or any network-capable child process starts.
+	if bundledruntime.Present() {
+		paths, err := bundledruntime.Ensure()
+		if err != nil {
+			slog.Error("[runtime] embedded Python/Chromium extraction failed", "err", err)
+			return 1
+		}
+		_ = os.Setenv("ARTEX_BUNDLED_PYTHON", paths.Python)
+		_ = os.Setenv("PLAYWRIGHT_BROWSERS_PATH", paths.BrowserRoot)
+		if strings.TrimSpace(os.Getenv("ARTEX_SKILL_DIR")) == "" {
+			_ = os.Setenv("ARTEX_SKILL_DIR", paths.Skills)
+		}
+		_ = os.Setenv("ARTEX_SKILLS_DIR", paths.Skills)
+	} else if *verifyEmbeddedRuntime {
+		slog.Error("[runtime] this binary does not contain embedded browser dependencies")
+		return 1
+	}
+	if *verifyEmbeddedRuntime {
+		fmt.Println("ARTEX embedded Python, Chromium and skills verified")
+		return 0
+	}
 
 	// hand the build version and source revision to the server package so
 	// GET /api/health can report them to the frontend top bar.
