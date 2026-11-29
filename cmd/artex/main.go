@@ -133,6 +133,8 @@ func run() int {
 			return 1
 		}
 		_ = os.Setenv("ARTEX_BUNDLED_PYTHON", paths.Python)
+		_ = os.Setenv("ARTEX_BUNDLED_NODE", paths.Node)
+		_ = os.Setenv("ARTEX_BUNDLED_MCP_CLI", paths.MCPCLI)
 		_ = os.Setenv("PYTHONDONTWRITEBYTECODE", "1")
 		_ = os.Setenv("PLAYWRIGHT_BROWSERS_PATH", paths.BrowserRoot)
 		// Prefer the embedded Windows Node/MCP launchers over any executable
