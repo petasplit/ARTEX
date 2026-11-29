@@ -23,18 +23,18 @@ import (
 )
 
 const (
-	maxPinnedBrowserTunnels = 12
-	maxPinnedTunnelBytes int64 = 64 << 20
-	maxPinnedTunnelLifetime = 2 * time.Minute
+	maxPinnedBrowserTunnels       = 12
+	maxPinnedTunnelBytes    int64 = 64 << 20
+	maxPinnedTunnelLifetime       = 2 * time.Minute
 )
 
 type pinnedBrowserProxy struct {
-	server   *http.Server
-	listener net.Listener
-	scope    intercept.TargetScope
-	allowed  map[string]bool
-	taskID   int64
-	mu       sync.Mutex
+	server        *http.Server
+	listener      net.Listener
+	scope         intercept.TargetScope
+	allowed       map[string]bool
+	taskID        int64
+	mu            sync.Mutex
 	tunnels       map[net.Conn]bool
 	activeTunnels int
 }
