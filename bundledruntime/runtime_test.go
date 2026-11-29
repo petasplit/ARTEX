@@ -30,7 +30,7 @@ func archive(t *testing.T, entries map[string]string) []byte {
 func TestEmbeddedRuntimeZipSafeExtraction(t *testing.T) {
 	root := t.TempDir()
 	valid := archive(t, map[string]string{
-		"runtime-manifest.json":                                "{\"schema\":1,\"platform\":\"windows-amd64\",\"python\":\"3.14\",\"playwright_python\":\"1.65.2\",\"cryptography\":\"50.0.2\",\"node\":\"v22\",\"playwright_mcp\":\"0.0.86\"}",
+		"runtime-manifest.json":                                `{"schema":1,"platform":"windows-amd64","python":"3.14","playwright_python":"1.65.2","cryptography":"50.0.2","node":"v22","playwright_mcp":"0.0.86","python_exe_sha256":"11a4a60b518bf24989d481468076e5d5982884626aed9faeb35b8576fcd223e1","node_exe_sha256":"545ea538461003efdc8c81c244531b003f6f26cfccf6c0073b3239fdedf49446","chromium_exe_sha256":"9390ef32addf32bfdea786bc1e20679592498068bcbfcd357ea10ab64ea35e47"}`,
 		"python/python.exe":                                    "python",
 		"python/python314._pth":                                "python314.zip",
 		"node/node.exe":                                        "node",
