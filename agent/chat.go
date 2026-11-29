@@ -208,6 +208,16 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	ctx = WithRunInfo(ctx, RunInfo{SessionID: sessionID})
 	tools, def, cleanup := assembleChatTools(ctx, agentKey, c.workDir, c.proxyAddr, c.proxyCACert)
 	defer cleanup()
+	var assessment *assessmentController
+	if agentKey == "pentest" {
+		var err error
+		assessment, err = openAssessmentController(sessionWorkDir)
+		if err != nil {
+			return "", fmt.Errorf("load assessment checkpoint: %w", err)
+		}
+		assessment.indexTools(tools)
+		tools = append(tools, assessment.tool())
+	}
 
 	var bashEnv []string
 	if !isOrchestrationChatAgent(agentKey) {
@@ -215,6 +225,9 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	}
 
 	system, boundary := deferredSystem(chatSystem(agentKey, c.workDir, sessionWorkDir), def)
+	if assessment != nil {
+		system = append(system, "Autonomous assessment controller: call assessment_control snapshot first and tools with a capability query when choosing a tool. Record approved scope, each discovered role/method/surface/risk combination, expected signals and observations. Record a verified or blocked auth item before testing protected routes. Run relevant specialist skills/tools and record their evidence; reconcile their outputs. Record independent evidence, a negative control and a recheck before a finding. Advance each stage and call finish. If blocked, record it and continue other in-scope work; partial is an explicit outcome. The checkpoint is a planning record, not proof by itself.")
+	}
 	opts := agentcore.Options{
 		Provider:        c.prov,
 		SystemPrompt:    system,
@@ -297,10 +310,9 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 				runRecorder = nil
 			}
 		}
-		// Keep private reasoning fragments and internal deliberation out of the
-		// pentest activity feed. Tool calls, results, blockers and final answers
-		// remain visible, while the system prompt keeps user-facing narration brief.
-		if agentKey == "pentest" && r.Kind == "thinking" {
+		// Pentest chat shows actual tool progress. Its final answer is returned
+		// after the controller has checked whether the assessment was finished.
+		if agentKey == "pentest" && (r.Kind == "thinking" || r.Kind == "text") {
 			return
 		}
 		if emit != nil {
@@ -312,6 +324,15 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 		if ledgerErr := runRecorder.finish(err); ledgerErr != nil {
 			slog.Warn("could not finish autonomous run checkpoint", "session", sessionID, "error", ledgerErr)
 		}
+	}
+	if assessment != nil && !assessment.ready() && err == nil {
+		assessment.mu.Lock()
+		stage, gaps := assessment.data.Stage, assessment.gaps()
+		assessment.mu.Unlock()
+		if len(gaps) > 5 {
+			gaps = gaps[:5]
+		}
+		text = fmt.Sprintf("Assessment paused at %s. Saved gaps: %s", stage, strings.Join(gaps, "; "))
 	}
 	return text, err
 }
