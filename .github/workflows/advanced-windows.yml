@@ -136,6 +136,82 @@ jobs:
           Write-Host "Windows native executable smoke: PASS ($($skills.Count) skills)"
           Write-Host "Release ZIP SHA256: $actual"
 
+  # Optional large single-file Windows edition. The build downloads and
+  # embeds Python, its wheels, Chromium and all ARTEX skills at build time.
+  # No Python, pip, Node, Playwright or browser download is needed on user PCs.
+  windows-self-contained:
+    runs-on: windows-latest
+    timeout-minutes: 110
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - name: Build frontend for self-contained binary
+        shell: pwsh
+        run: |
+          Push-Location web
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
+          npm run build:static
+          if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }
+          Pop-Location
+          New-Item -ItemType Directory -Force -Path server/webui/dist | Out-Null
+          Get-ChildItem web/out -Force | Copy-Item -Destination server/webui/dist -Recurse -Force
+      - name: Bundle official Windows Python, Playwright, Chromium and ARTEX skills
+        shell: pwsh
+        run: ./scripts/build_windows_embedded_runtime.ps1
+      - name: Test archive extraction and build all-in-one ARTEX executable
+        shell: pwsh
+        run: |
+          go test ./bundledruntime ./networkquota ./egress -count=1
+          if ($LASTEXITCODE -ne 0) { throw "runtime and quota tests failed" }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          go build -tags "embedui artex_embedded_runtime" -trimpath -ldflags "-s -w -X main.version=selfcontained-dev" -o dist/artex-selfcontained-windows-amd64.exe ./cmd/artex
+          if ($LASTEXITCODE -ne 0) { throw "self-contained Go executable build failed" }
+      - name: Real Windows smoke with no external Python or Chromium installation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path 'dist/artex-selfcontained-windows-amd64.exe').Path
+          $oldPath = $env:PATH
+          # The executable must locate its embedded runtime, never py.exe on PATH.
+          $env:PATH = "C:\Windows\System32;C:\Windows"
+          try {
+            & $exe -verify-bundled-runtime
+            if ($LASTEXITCODE -ne 0) { throw "embedded Python/Chromium import smoke failed" }
+          } finally {
+            $env:PATH = $oldPath
+          }
+          $size = (Get-Item -LiteralPath $exe).Length
+          if ($size -lt 100000000) { throw "all-in-one EXE is suspiciously small: $size" }
+          Write-Host "All-in-one ARTEX Windows executable PASS ($size bytes)"
+      - name: SHA-256 single-executable manifest
+        shell: pwsh
+        run: |
+          $file = "dist/artex-selfcontained-windows-amd64.exe"
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
+          "$hash  artex-selfcontained-windows-amd64.exe" | Set-Content -Path "dist/SELFCONTAINED-SHA256SUMS.txt" -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: artex-windows-amd64-single-exe-with-python-chromium-skills
+          path: |
+            dist/artex-selfcontained-windows-amd64.exe
+            dist/SELFCONTAINED-SHA256SUMS.txt
+          retention-days: 14
+
   browser-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 30
