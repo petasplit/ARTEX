@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/networkquota"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -46,6 +47,9 @@ func strictQuotaWrapTools(tools []actool.CoreTool, domainReg map[string]actool.C
 		// When operator quota configuration is malformed/missing, do not
 		// permit any ostensibly network-aware tool to escape unaccounted.
 		allow := err == nil && enabled && strictQuotaSafeTool(name)
+		if name == "WebFetch" && !agent.IsQuotaGovernedWebFetch(tool) {
+			allow = false // no trusted transport by name alone
+		}
 		if _, isDomain := domainReg[name]; isDomain && err == nil && enabled {
 			// Domain registry tools only operate on ARTEX's local asset/
 			// exploration graph; custom shell/MCP tool names cannot join it.
