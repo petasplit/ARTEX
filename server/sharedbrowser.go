@@ -328,7 +328,15 @@ func sharedBrowserArgs(profileDir, proxy, caSPKI, goos string) []string {
 		args = append(args, "--no-sandbox")
 	}
 	if proxy != "" {
-		args = append(args, "--proxy-server="+proxy)
+		// Chromium bypasses loopback destinations by default even when a proxy
+		// is specified. A pinned task might legitimately approve a local lab,
+		// so force these through the scope/pin proxy too. QUIC/WebRTC direct
+		// UDP paths are disabled while using an explicit proxy.
+		args = append(args,
+			"--proxy-server="+proxy,
+			"--proxy-bypass-list=<-loopback>",
+			"--disable-quic",
+			"--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
 	}
 	if caSPKI != "" {
 		// Pin only ARTEX's recording-proxy CA public key; never disable TLS verification globally.
