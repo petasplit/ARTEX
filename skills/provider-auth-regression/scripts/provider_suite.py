@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import hmac
 import json
 import os
 import sys
@@ -49,6 +50,29 @@ def check_contract(contract: dict) -> dict:
     }
 
 
+def authorize_staging_execution(raw: bytes, info: dict, environment=None) -> None:
+    """Reject a worker-edited staging contract or scope expansion.
+
+    These environment variables must be set by an operator-controlled runner,
+    not an agent shell. They are an additional local policy, not an OS sandbox.
+    """
+    env = os.environ if environment is None else environment
+    expected = env.get("ARTEX_PROVIDER_CONTRACT_SHA256", "")
+    if (not isinstance(expected, str) or len(expected) != 64 or
+            not all(c in "0123456789abcdef" for c in expected) or
+            not hmac.compare_digest(expected, hashlib.sha256(raw).hexdigest())):
+        raise ValueError("provider_contract_digest_unapproved")
+    raw_origins = env.get("ARTEX_PROVIDER_STAGING_ORIGINS", "")
+    if not isinstance(raw_origins, str) or not raw_origins or len(raw_origins) > 4096:
+        raise ValueError("provider_origins_unapproved")
+    origins = {part.strip() for part in raw_origins.split(",")}
+    required = set(info["application_origins"]) | set(info["idp_origins"])
+    if (not required or not required.issubset(origins) or
+            any(not value or value.endswith("/") or "*" in value or
+                "?" in value or "#" in value or "@" in value for value in origins)):
+        raise ValueError("provider_origins_unapproved")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--contract", type=Path, required=True)
@@ -67,6 +91,7 @@ def main() -> None:
             return
         if os.getenv("ARTEX_PROVIDER_REGRESSION_APPROVED") != "1":
             raise ValueError("operator_execution_opt_in_missing")
+        authorize_staging_execution(raw, info)
         quota = SharedQuota.from_env()
         if quota is None:
             raise ValueError("shared_task_http_quota_is_required")
