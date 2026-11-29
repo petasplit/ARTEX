@@ -1,0 +1,122 @@
+name: ARTEX self-contained Windows candidate
+
+on:
+  workflow_dispatch:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: artex-selfcontained-windows-candidate
+  cancel-in-progress: false
+
+jobs:
+  build-windows:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issue_comment' &&
+       github.event.issue.number == 1 &&
+       github.event.issue.pull_request != null &&
+       github.event.comment.user.login == 'petasplit' &&
+       github.event.comment.body == '/build-artex-selfcontained')
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout ARTEX development candidate, without merging it
+        uses: actions/checkout@v4
+        with:
+          ref: feature/adaptive-lab-windows-build
+          persist-credentials: false
+      - name: Record exact source revision
+        shell: pwsh
+        run: |
+          $revision = (git rev-parse HEAD).Trim()
+          "ARTEX_BUILD_REVISION=$revision" >> $env:GITHUB_ENV
+          Write-Host "Building ARTEX development source: $revision"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          architecture: x64
+      - name: Verify Go formatting
+        shell: pwsh
+        run: |
+          $files = @(git ls-files '*.go')
+          $unformatted = @(gofmt -l $files)
+          if ($unformatted.Count -gt 0) {
+            $unformatted | ForEach-Object { gofmt -d $_ }
+            throw "Go source formatting check failed"
+          }
+      - name: Validate quota, runtime, browser and agent checks
+        shell: pwsh
+        run: |
+          go test ./bundledruntime ./networkquota ./egress -count=1
+          if ($LASTEXITCODE -ne 0) { throw "Runtime/quota tests failed" }
+          go test ./server -run 'Test(BundledBrowser|NativeBrowser|ManagedBrowser|PinnedBrowser|StrictQuota)' -count=1
+          if ($LASTEXITCODE -ne 0) { throw "Server browser/strict quota tests failed" }
+          go test ./agent -run 'Test(StrictQuota|WebFetchRedirect|WebFetchSharedQuota)' -count=1
+          if ($LASTEXITCODE -ne 0) { throw "Agent quota redirect tests failed" }
+      - name: Build UI
+        shell: pwsh
+        run: |
+          Push-Location web
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
+          npm run build:static
+          if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }
+          Pop-Location
+          New-Item -ItemType Directory -Force -Path server/webui/dist | Out-Null
+          Get-ChildItem web/out -Force | Copy-Item -Destination server/webui/dist -Recurse -Force
+      - name: Bundle Python, Chromium, Node and Playwright MCP inside the executable
+        shell: pwsh
+        run: |
+          ./scripts/build_windows_embedded_runtime.ps1
+          if ($LASTEXITCODE -ne 0) { throw "Bundled runtime stage failed" }
+      - name: Compile single-file Windows executable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $env:CGO_ENABLED = "0"
+          go build -tags "embedui artex_embedded_runtime" -trimpath -ldflags "-s -w -X main.version=selfcontained-dev -X main.revision=$env:ARTEX_BUILD_REVISION" -o dist/artex-selfcontained-windows-amd64.exe ./cmd/artex
+          if ($LASTEXITCODE -ne 0) { throw "Self-contained executable build failed" }
+      - name: Verify self-contained Windows runtime without host Python/Node
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = (Resolve-Path dist/artex-selfcontained-windows-amd64.exe).Path
+          $originalPath = $env:PATH
+          try {
+            $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+            & $exe -verify-bundled-runtime
+            if ($LASTEXITCODE -ne 0) { throw "Embedded Python/Chromium/Node/MCP smoke failed" }
+          } finally {
+            $env:PATH = $originalPath
+          }
+          $bytes = (Get-Item -LiteralPath $exe).Length
+          if ($bytes -lt 100000000) { throw "Self-contained executable unexpectedly small ($bytes bytes)" }
+          Write-Host "Verified single-file Windows ARTEX runtime ($bytes bytes)"
+      - name: Publish exact source SHA and executable checksum
+        shell: pwsh
+        run: |
+          $exe = "dist/artex-selfcontained-windows-amd64.exe"
+          $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  artex-selfcontained-windows-amd64.exe" | Set-Content -LiteralPath dist/SHA256SUMS.txt -Encoding ascii
+          $env:ARTEX_BUILD_REVISION | Set-Content -LiteralPath dist/SOURCE_COMMIT.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: artex-selfcontained-windows-x64
+          path: |
+            dist/artex-selfcontained-windows-amd64.exe
+            dist/SHA256SUMS.txt
+            dist/SOURCE_COMMIT.txt
+          retention-days: 14
