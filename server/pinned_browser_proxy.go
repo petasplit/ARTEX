@@ -22,6 +22,12 @@ import (
 	"github.com/Autumn-27/artex/networkquota"
 )
 
+const (
+	maxPinnedBrowserTunnels = 12
+	maxPinnedTunnelBytes int64 = 64 << 20
+	maxPinnedTunnelLifetime = 2 * time.Minute
+)
+
 type pinnedBrowserProxy struct {
 	server   *http.Server
 	listener net.Listener
@@ -30,6 +36,7 @@ type pinnedBrowserProxy struct {
 	taskID   int64
 	mu       sync.Mutex
 	tunnels  map[net.Conn]bool
+	activeTunnels int
 }
 
 func newPinnedBrowserProxy(scope intercept.TargetScope, origins []string) (*pinnedBrowserProxy, error) {
@@ -194,6 +201,22 @@ func (p *pinnedBrowserProxy) connect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "shared tunnel budget exhausted", http.StatusTooManyRequests)
 		return
 	}
+	// HTTPS hides individual HTTP exchanges from this proxy. Bound tunnel
+	// concurrency and total transfer separately from the shared request
+	// budget, preventing one CONNECT from creating an unbounded stream.
+	p.mu.Lock()
+	if p.activeTunnels >= maxPinnedBrowserTunnels {
+		p.mu.Unlock()
+		http.Error(w, "pinned tunnel concurrency quota exceeded", http.StatusTooManyRequests)
+		return
+	}
+	p.activeTunnels++
+	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		p.activeTunnels--
+		p.mu.Unlock()
+	}()
 	upstream, err := intercept.PinnedDialer("run_managed_browser_plan", true)(ctx, "tcp", r.Host)
 	if err != nil {
 		http.Error(w, "native IP target pin denied or target unavailable", http.StatusForbidden)
@@ -208,6 +231,18 @@ func (p *pinnedBrowserProxy) connect(w http.ResponseWriter, r *http.Request) {
 	conn, _, err := hijacker.Hijack()
 	if err != nil {
 		_ = upstream.Close()
+		return
+	}
+	// A stale or hung tunnel must not outlive its bounded assessment.
+	limit := time.Now().Add(maxPinnedTunnelLifetime)
+	if err := upstream.SetDeadline(limit); err != nil {
+		_ = upstream.Close()
+		_ = conn.Close()
+		return
+	}
+	if err := conn.SetDeadline(limit); err != nil {
+		_ = upstream.Close()
+		_ = conn.Close()
 		return
 	}
 	p.mu.Lock()
@@ -227,11 +262,11 @@ func (p *pinnedBrowserProxy) connect(w http.ResponseWriter, r *http.Request) {
 	}
 	finished := make(chan struct{}, 1)
 	go func() {
-		_, _ = io.Copy(upstream, conn)
+		_, _ = io.CopyN(upstream, conn, maxPinnedTunnelBytes+1)
 		_ = upstream.Close()
 		finished <- struct{}{}
 	}()
-	_, _ = io.Copy(conn, upstream)
+	_, _ = io.CopyN(conn, upstream, maxPinnedTunnelBytes+1)
 	_ = conn.Close()
 	<-finished
 }
